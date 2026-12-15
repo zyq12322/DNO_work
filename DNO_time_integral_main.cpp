@@ -63,8 +63,21 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    g_cfg.dt_init = has_dt ? dt_arg
-        : (g_cfg.method == TimeIntegrationMethod::RK4Fixed ? 2e-3 : 1e-4);
+    if (has_dt) {
+        g_cfg.dt_init = dt_arg;
+    } else {
+        // 未指定 --dt 时按积分方法选择默认步长。
+        switch (g_cfg.method) {
+        case TimeIntegrationMethod::RK45Adaptive:
+            g_cfg.dt_init = 1e-4;
+            break;
+        case TimeIntegrationMethod::RK4Fixed:
+            g_cfg.dt_init = 2e-3;
+            break;
+        default:
+            throw std::invalid_argument("unsupported time integration method");
+        }
+    }
     const double t_end = has_t_end ? t_end_arg : 5.0;
     if (g_cfg.dt_init <= 0.0) {
         std::cerr << "参数错误: dt 必须为正数\n";
@@ -91,9 +104,20 @@ int main(int argc, char** argv) {
     std::cout << "period = " << period << " s\n";
     std::cout << "H/(gT^2) = " << H_gT2 << "\n";
     std::cout << "d/(gT^2) = " << d_gT2 << "\n";
-    std::cout << "method = "
-              << (g_cfg.method == TimeIntegrationMethod::RK4Fixed ? "RK4 fixed" : "RK45 adaptive")
-              << "\n";
+    // 根据积分方法选择方法名和步数标签；新增方法时在 switch 中补充。
+    const char* step_label = nullptr;
+    switch (g_cfg.method) {
+    case TimeIntegrationMethod::RK45Adaptive:
+        std::cout << "method = RK45 adaptive\n";
+        step_label = "Accepted steps: ";
+        break;
+    case TimeIntegrationMethod::RK4Fixed:
+        std::cout << "method = RK4 fixed\n";
+        step_label = "Completed steps: ";
+        break;
+    default:
+        throw std::runtime_error("unsupported time integration method");
+    }
 
     // 1. 全局 FFT / Dealiaser 对象
     fft_obj   = std::make_unique<fft_op>(N);
@@ -224,10 +248,7 @@ int main(int argc, char** argv) {
     const double elapsed = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - start).count();
 
-    std::cout << (g_cfg.method == TimeIntegrationMethod::RK4Fixed
-                      ? "Completed steps: "
-                      : "Accepted steps: ")
-              << steps << "\n";
+    std::cout << step_label << steps << "\n";
     std::cout << "Elapsed time: " << elapsed << " s\n";
     return 0;
 }

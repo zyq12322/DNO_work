@@ -9,11 +9,17 @@ std::unique_ptr<DNOOutputRecorder> recorder;
 // Open the output files and write their headers if recording is enabled.
 DNOOutputRecorder::DNOOutputRecorder()
 {
-    record_ = g_cfg.out_on
-           && g_cfg.out_dt > 0.0
-           && !g_cfg.x_axis.empty();
+    if (!g_cfg.out_on) return;
 
-    if (!record_) return;
+    // out_on is the only enable switch; the interval and grid must be valid.
+    if (g_cfg.out_dt <= 0.0) {
+        throw std::invalid_argument(
+            "DNOOutputRecorder: g_cfg.out_dt must be positive when g_cfg.out_on is true");
+    }
+    if (g_cfg.x_axis.empty()) {
+        throw std::invalid_argument(
+            "DNOOutputRecorder: g_cfg.x_axis must not be empty when g_cfg.out_on is true");
+    }
 
     if (!fft_obj || !dealiaser) {
         throw std::runtime_error(
@@ -57,7 +63,7 @@ void DNOOutputRecorder::record(
     const std::vector<std::complex<double>>& eta_hat,
     const std::vector<std::complex<double>>& xi_hat)
 {
-    if (!record_) return;
+    if (!g_cfg.out_on) return;
 
     const size_t N = g_cfg.x_axis.size();
     if (eta_hat.size() != N || xi_hat.size() != N

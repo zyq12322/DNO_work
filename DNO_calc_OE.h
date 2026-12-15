@@ -52,7 +52,7 @@ struct DNOConfig {
 
     // Output settings
     bool out_on = false;               // enable output recording
-    double out_dt = 0.0;               // output interval, <= 0 disables it
+    double out_dt = 0.0;               // output interval; must be > 0 when out_on is true
     std::string eta_file = "eta.txt";
     std::string xi_file = "xi.txt";
     std::string beta_file = "beta.txt";

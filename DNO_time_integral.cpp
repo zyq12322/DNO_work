@@ -255,20 +255,6 @@ size_t integrate_rk4(DNOState& state, const std::vector<double>& H_lp)
     double t_filt = g_cfg.t0 + g_cfg.filter_dt;
 
     while (t < g_cfg.t_end) {
-        // Floating-point accumulation may leave t just below a filter time.
-        // Snap to that time and filter instead of taking a zero-size RK4 step.
-        const double eps = 1e-12 * std::max(1.0, std::abs(t));
-        if (use_filter) {
-            const double to_filt = t_filt - t;
-            if (to_filt > 0.0 && to_filt <= eps) {
-                t = t_filt;
-                apply_lp(state, H_lp);
-                while (t_filt <= t) t_filt += g_cfg.filter_dt;
-                record_due(t, state);
-                continue;
-            }
-        }
-
         // Fixed nominal step, shortened at the next filter time or at t_end.
         double dt = g_cfg.dt_init;
         if (t + dt > g_cfg.t_end) dt = g_cfg.t_end - t;
@@ -286,6 +272,7 @@ size_t integrate_rk4(DNOState& state, const std::vector<double>& H_lp)
                 "dno_time_integrate: g_cfg.max_steps exceeded");
         }
 
+        // Apply the filter after a completed step so t and the state stay aligned.
         if (use_filter && t >= t_filt) {
             apply_lp(state, H_lp);
             while (t_filt <= t) t_filt += g_cfg.filter_dt;
@@ -330,6 +317,7 @@ size_t integrate_rk45(DNOState& state, const std::vector<double>& H_lp)
                     "dno_time_integrate: g_cfg.max_steps exceeded");
             }
 
+            // Apply the filter after an accepted step so t and the state stay aligned.
             if (use_filter && t >= t_filt) {
                 apply_lp(state, H_lp);
                 g_buf.k1_ok = false;
