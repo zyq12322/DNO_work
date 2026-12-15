@@ -27,7 +27,7 @@ public:
     // a, b: input arrays (physical or Fourier according to input_physical)
     // input_physical: false -> a, b are in Fourier space; true -> in physical space
     // output_physical: false -> result in Fourier space; true -> in physical space
-    // result: output array (must be pre-allocated, length N)
+    // result: output array (must be pre-allocated, length N; may alias a or b)
     void operator()(const std::complex<double>* a,
                     const std::complex<double>* b,
                     bool input_physical,
@@ -40,13 +40,13 @@ private:
     size_t half;       // N/2
     double scale;   // scale factor = K / N = 1.5
 
-    // Work arrays of original size - N
+    // Work arrays of original size N
     std::complex<double>* work_orig;
     std::complex<double>* a_hat;
     std::complex<double>* b_hat;
     std::complex<double>* result_hat;
 
-    // Work arrays of padded size - K
+    // Work arrays of padded size K
     std::complex<double>* a_hat_pad;
     std::complex<double>* b_hat_pad;
     std::complex<double>* a_pad;
@@ -67,9 +67,10 @@ private:
     void truncate_and_copy(const std::complex<double>* src, std::complex<double>* dst);
 };
 
+// 1D alias used by the global dealiaser instance.
 using Dealiaser = Dealiaser1D;
 
-// global object - external initialization required
+// Global 1D dealiaser; initialized by the application.
 extern std::unique_ptr<Dealiaser> dealiaser;
 
 #endif // DEALIASER_H

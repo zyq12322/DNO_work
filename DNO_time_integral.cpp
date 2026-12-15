@@ -9,7 +9,9 @@
 
 namespace {
 
-// d eta / dt and d xi / dt at time t
+// Evaluate d eta / dt and d xi / dt at time t.
+// The bottom callback supplies beta(t) and gamma(t) = d beta / dt in Fourier
+// space; the workspace is refreshed before evaluating the DNO operator.
 void dno_rhs(
     double t,
     const DNOVec& eta,
@@ -35,6 +37,7 @@ void dno_rhs(
     partial_xi_partial_t_2d(xi, deta, dxi);
 }
 
+// Apply the low-pass transfer function H to eta and xi spectra.
 void apply_lp(DNOState& state, const std::vector<double>& H)
 {
     for (size_t i = 0; i < state.eta_hat.size(); ++i) {
@@ -43,6 +46,7 @@ void apply_lp(DNOState& state, const std::vector<double>& H)
     }
 }
 
+// Write an output record if the recorder is enabled and due at time t.
 void record_due(double t, const DNOState& state)
 {
     if (recorder && recorder->due(t)) {
@@ -61,6 +65,7 @@ RK45AttemptResult rk45_step(
     const size_t N = state.eta_hat.size();
     auto& b = g_buf;
 
+    // Dormand-Prince RK45(5(4)) Butcher tableau.
     constexpr double c2 = 1.0 / 5.0, c3 = 3.0 / 10.0, c4 = 4.0 / 5.0;
     constexpr double c5 = 8.0 / 9.0, c6 = 1.0, c7 = 1.0;
     constexpr double a21 = 1.0 / 5.0;
@@ -82,7 +87,8 @@ RK45AttemptResult rk45_step(
                      b6s = 187.0 / 2100.0,
                      b7s = 1.0 / 40.0;
 
-    // FSAL: reuse k7 from the last accepted step as k1
+    // FSAL: k7 from the last accepted step is at the new state and time,
+    // so it can be reused as k1 for the next step.
     const bool reuse = b.k1_ok && std::abs(b.k1_t - t) < 1e-15;
     if (!reuse) {
         dno_rhs(t, state.eta_hat, state.xi_hat, b.k1e, b.k1x);
@@ -140,6 +146,7 @@ RK45AttemptResult rk45_step(
     }
     dno_rhs(t + c7 * dt, b.eta_tmp, b.xi_tmp, b.k7e, b.k7x);
 
+    // Embedded error estimate: 5th-order solution minus the 4th-order solution.
     for (size_t i = 0; i < N; ++i) {
         b.eta_err[i] = dt * ((b1 - b1s) * b.k1e[i]
                            + (b3 - b3s) * b.k3e[i]
@@ -155,6 +162,7 @@ RK45AttemptResult rk45_step(
                           - b7s * b.k7x[i]);
     }
 
+    // Weighted RMS error norm over eta and xi coefficients.
     double sum_sq = 0.0;
     for (size_t i = 0; i < N; ++i) {
         const double se = atol + rtol * std::abs(state.eta_hat[i]);
@@ -167,6 +175,7 @@ RK45AttemptResult rk45_step(
 
     RK45AttemptResult res;
     res.err_norm = err_norm;
+    // Accept the step only when the normalized error is at most one.
     if (err_norm <= 1.0) {
         res.accepted = true;
         state.eta_hat = b.eta_tmp;
@@ -179,6 +188,7 @@ RK45AttemptResult rk45_step(
         res.accepted = false;
     }
 
+    // Local error scales as dt^5; the suggested step scales as err^(-1/5).
     constexpr double expo = 1.0 / 5.0;
     double factor = (err_norm > 0.0)
                   ? safety * std::pow(err_norm, -expo)
@@ -188,6 +198,8 @@ RK45AttemptResult rk45_step(
     return res;
 }
 
+// Classical RK4 step: k1..k4 are stored in g_buf, and the state is advanced
+// once after all four derivatives have been evaluated.
 void rk4_step(double t, double dt, DNOState& state)
 {
     if (dt <= 0.0) {
@@ -232,100 +244,75 @@ void rk4_step(double t, double dt, DNOState& state)
     }
 }
 
-size_t dno_time_integrate(
-    DNOState& state,
-    double dt_init,
-    double filter_dt,
-    double rtol,
-    double atol,
-    size_t max_steps,
-    TimeIntegrationMethod method)
+namespace {
+
+// RK4 fixed-step time loop. The caller writes the initial output record first.
+size_t integrate_rk4(DNOState& state, const std::vector<double>& H_lp)
 {
-    if (dt_init <= 0.0) {
-        throw std::invalid_argument(
-            "dno_time_integrate: dt_init must be positive");
-    }
-    if (g_cfg.t_end <= g_cfg.t0) {
-        throw std::invalid_argument(
-            "dno_time_integrate: t_end must exceed t0");
-    }
-    if (state.eta_hat.empty() || state.eta_hat.size() != state.xi_hat.size()) {
-        throw std::invalid_argument(
-            "dno_time_integrate: state size mismatch or empty");
-    }
-    if (!g_cfg.bc_func) {
-        throw std::invalid_argument(
-            "dno_time_integrate: bc_func is not set");
-    }
-
-    const bool use_filter = filter_dt > 0.0;
-
-    std::vector<double> H_lp;
-    if (use_filter) {
-        H_lp = build_lowpass_transfer(g_cfg.k_axis);
-    }
-
-    if (recorder && recorder->enabled()) {
-        recorder->record(g_cfg.t0, state.eta_hat, state.xi_hat);
-    }
-
+    const bool use_filter = g_cfg.filter_dt > 0.0;
     double t = g_cfg.t0;
-    double dt = dt_init;
     size_t n_steps = 0;
-    double t_filt = g_cfg.t0 + filter_dt;
+    double t_filt = g_cfg.t0 + g_cfg.filter_dt;
 
-    if (method == TimeIntegrationMethod::RK4Fixed) {
-        while (t < g_cfg.t_end) {
-            const double eps = 1e-12 * std::max(1.0, std::abs(t));
-            if (use_filter) {
-                const double to_filt = t_filt - t;
-                if (to_filt > 0.0 && to_filt <= eps) {
-                    t = t_filt;
-                    apply_lp(state, H_lp);
-                    while (t_filt <= t) t_filt += filter_dt;
-                    record_due(t, state);
-                    continue;
-                }
-            }
-
-            dt = dt_init;
-            if (t + dt > g_cfg.t_end) dt = g_cfg.t_end - t;
-            if (use_filter && t + dt > t_filt) dt = t_filt - t;
-            if (dt <= 0.0) {
-                throw std::runtime_error(
-                    "dno_time_integrate: non-positive RK4 step");
-            }
-
-            rk4_step(t, dt, state);
-            t += dt;
-            ++n_steps;
-            if (n_steps > max_steps) {
-                throw std::runtime_error(
-                    "dno_time_integrate: max_steps exceeded");
-            }
-
-            if (use_filter && t >= t_filt) {
+    while (t < g_cfg.t_end) {
+        // Floating-point accumulation may leave t just below a filter time.
+        // Snap to that time and filter instead of taking a zero-size RK4 step.
+        const double eps = 1e-12 * std::max(1.0, std::abs(t));
+        if (use_filter) {
+            const double to_filt = t_filt - t;
+            if (to_filt > 0.0 && to_filt <= eps) {
+                t = t_filt;
                 apply_lp(state, H_lp);
-                while (t_filt <= t) t_filt += filter_dt;
-            }
-
-            record_due(t, state);
-
-            if (n_steps % 100 == 0) {
-                std::cout << "step=" << n_steps
-                          << "  t=" << std::scientific << std::setprecision(6) << t
-                          << "  dt=" << dt
-                          << "  method=RK4" << std::endl;
+                while (t_filt <= t) t_filt += g_cfg.filter_dt;
+                record_due(t, state);
+                continue;
             }
         }
-        return n_steps;
-    }
 
-    if (method != TimeIntegrationMethod::RK45Adaptive) {
-        throw std::invalid_argument(
-            "dno_time_integrate: unsupported time integration method");
-    }
+        // Fixed nominal step, shortened at the next filter time or at t_end.
+        double dt = g_cfg.dt_init;
+        if (t + dt > g_cfg.t_end) dt = g_cfg.t_end - t;
+        if (use_filter && t + dt > t_filt) dt = t_filt - t;
+        if (dt <= 0.0) {
+            throw std::runtime_error(
+                "dno_time_integrate: non-positive RK4 step");
+        }
 
+        rk4_step(t, dt, state);
+        t += dt;
+        ++n_steps;
+        if (n_steps > g_cfg.max_steps) {
+            throw std::runtime_error(
+                "dno_time_integrate: g_cfg.max_steps exceeded");
+        }
+
+        if (use_filter && t >= t_filt) {
+            apply_lp(state, H_lp);
+            while (t_filt <= t) t_filt += g_cfg.filter_dt;
+        }
+
+        record_due(t, state);
+
+        if (n_steps % 100 == 0) {
+            std::cout << "step=" << n_steps
+                      << "  t=" << std::scientific << std::setprecision(6) << t
+                      << "  dt=" << dt
+                      << "  method=RK4" << std::endl;
+        }
+    }
+    return n_steps;
+}
+
+// RK45 adaptive time loop. The caller writes the initial output record first.
+size_t integrate_rk45(DNOState& state, const std::vector<double>& H_lp)
+{
+    const bool use_filter = g_cfg.filter_dt > 0.0;
+    double t = g_cfg.t0;
+    double dt = g_cfg.dt_init;
+    size_t n_steps = 0;
+    double t_filt = g_cfg.t0 + g_cfg.filter_dt;
+
+    // Do not reuse an FSAL derivative left from a previous run.
     g_buf.k1_ok = false;
 
     while (t < g_cfg.t_end) {
@@ -333,20 +320,20 @@ size_t dno_time_integrate(
         if (use_filter && t + dt > t_filt) dt = t_filt - t;
 
         const RK45AttemptResult res =
-            rk45_step(t, dt, state, rtol, atol, 0.85);
+            rk45_step(t, dt, state, g_cfg.rtol, g_cfg.atol, 0.85);
 
         if (res.accepted) {
             t += dt;
             ++n_steps;
-            if (n_steps > max_steps) {
+            if (n_steps > g_cfg.max_steps) {
                 throw std::runtime_error(
-                    "dno_time_integrate: max_steps exceeded");
+                    "dno_time_integrate: g_cfg.max_steps exceeded");
             }
 
             if (use_filter && t >= t_filt) {
                 apply_lp(state, H_lp);
                 g_buf.k1_ok = false;
-                while (t_filt <= t) t_filt += filter_dt;
+                while (t_filt <= t) t_filt += g_cfg.filter_dt;
             }
 
             record_due(t, state);
@@ -369,4 +356,47 @@ size_t dno_time_integrate(
         }
     }
     return n_steps;
+}
+
+} // namespace
+
+size_t dno_time_integrate(DNOState& state)
+{
+    if (g_cfg.dt_init <= 0.0) {
+        throw std::invalid_argument(
+            "dno_time_integrate: g_cfg.dt_init must be positive");
+    }
+    if (g_cfg.t_end <= g_cfg.t0) {
+        throw std::invalid_argument(
+            "dno_time_integrate: t_end must exceed t0");
+    }
+    if (state.eta_hat.empty() || state.eta_hat.size() != state.xi_hat.size()) {
+        throw std::invalid_argument(
+            "dno_time_integrate: state size mismatch or empty");
+    }
+    if (!g_cfg.bc_func) {
+        throw std::invalid_argument(
+            "dno_time_integrate: bc_func is not set");
+    }
+
+    // A non-positive g_cfg.filter_dt disables filtering.
+    // Build the transfer function once for the whole integration.
+    std::vector<double> H_lp;
+    if (g_cfg.filter_dt > 0.0) {
+        H_lp = build_lowpass_transfer(g_cfg.k_axis);
+    }
+
+    if (recorder && recorder->enabled()) {
+        recorder->record(g_cfg.t0, state.eta_hat, state.xi_hat);
+    }
+
+    switch (g_cfg.method) {
+    case TimeIntegrationMethod::RK4Fixed:
+        return integrate_rk4(state, H_lp);
+    case TimeIntegrationMethod::RK45Adaptive:
+        return integrate_rk45(state, H_lp);
+    default:
+        throw std::invalid_argument(
+            "dno_time_integrate: unsupported time integration method");
+    }
 }

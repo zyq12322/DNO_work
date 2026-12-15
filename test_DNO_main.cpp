@@ -6,6 +6,15 @@
 #include <string>
 #include "DNO_calc_OE.h"
 
+// Convergence check for the DNO operator on a first-order Airy wave.
+// M is the free-surface expansion order and Mb is the bottom expansion order.
+// For every (M, Mb) the computed G is compared with the exact Airy-wave G.
+// Both dealiasing settings are scanned; tables are written in the current
+// working directory to:
+//   dno_error_results_non_dealiased.txt
+//   dno_error_results_dealiased.txt
+// Output columns: M, Mb, RMSE, Relative_L2.
+
 int main() {
     // total number of points
     size_t N = 64;
@@ -13,7 +22,7 @@ int main() {
     const double L = 2.0 * M_PI;          // 物理域长度
     // delta x
     double dx = L / N;
-    // amplitude of airy wave
+    // Airy wave amplitude
     double a = 0.1;
     // gravity
     double g = 9.81;
@@ -21,9 +30,9 @@ int main() {
     double k = 1;
     // actual water depth
     double h = 11;
-    // mean_depth
+    // DNO mean depth h0
     double mean_depth = 10;
-    // circle frequency
+    // angular frequency
     double omega = std::sqrt(g * k * std::tanh(k * h));
 
     // construct global FFT / Dealiaser object
@@ -44,13 +53,13 @@ int main() {
         eta_real[i] = a * std::cos(k * x_grid[i]);
     }
     std::vector<std::complex<double>> eta_hat = fft_obj->fft(double_to_complex_real(eta_real));
-    // xi- velocity potential on surface
+    // xi: velocity potential on the free surface
     std::vector<double> xi_real(N);
     for (size_t i = 0; i < N; ++i) {
         xi_real[i] = a * g / omega * std::cosh(k * (eta_real[i] + h)) / std::cosh(k * h) * std::sin(k * x_grid[i]);
     }
     std::vector<std::complex<double>> xi_hat = fft_obj->fft(double_to_complex_real(xi_real));
-    // G^E - exact solution for DNO
+    // exact G for the Airy wave
     std::vector<double> GE_real(N);
     for (size_t i = 0; i < N; ++i) {
         GE_real[i] = a * g / omega / std::cosh(k * h) * ( k * std::sinh(k * (eta_real[i] + h)) * std::sin(k * x_grid[i])
@@ -58,17 +67,17 @@ int main() {
     }
     std::vector<std::complex<double>> GE_hat = fft_obj->fft(double_to_complex_real(GE_real));
 
-    // beta (flat bottom in this example)
+    // beta (flat bottom)
     std::vector<double> beta_real(N, mean_depth - h);
     std::vector<std::complex<double>> beta_hat = fft_obj->fft(double_to_complex_real(beta_real));
-    // gamma
+    // gamma = d beta/dt (zero for a flat bottom)
     std::vector<std::complex<double>> gamma_hat(N, std::complex<double>(0.0, 0.0));
 
     g_cfg.h0 = mean_depth;
     g_cfg.g = g;
     g_cfg.k_axis = k_grid;
     g_cfg.x_axis = x_grid;
-    // ===================== 阶数扫描循环 =====================
+    // Scan M and Mb for both dealiasing settings.
     const int M_MAX = 15;
     const std::vector<int> Mb_list = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 

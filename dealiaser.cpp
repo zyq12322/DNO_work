@@ -1,12 +1,8 @@
 // dealiaser.cpp
 #include "dealiaser.h"
 #include <algorithm>
-#include <cstring>
-#include <iostream>
-#include <cassert>
-#include <cstdlib>   // for std::exit
 #include <stdexcept>
-// global object - external initialization required
+// Global 1D dealiaser; initialized by the application.
 std::unique_ptr<Dealiaser> dealiaser;
 
 Dealiaser1D::Dealiaser1D(size_t N, unsigned planner_effort)
@@ -166,9 +162,9 @@ void Dealiaser1D::operator()(const std::complex<double>* a,//N
                              bool output_physical,
                              std::complex<double>* result)//N 
 {
-    // Step 1: Obtain Fourier representations of a and b
+    // Step 1: Obtain Fourier representations of a and b.
     // and copy them to a_hat b_hat respectively.
-    // Rules: if input_physical, input in physical space;
+    // If input_physical is true, the inputs are in physical space.
     if (input_physical) {
         // Input is in physical space -> forward FFT
         std::copy(a, a + N, work_orig);
@@ -176,7 +172,7 @@ void Dealiaser1D::operator()(const std::complex<double>* a,//N
         std::copy(b, b + N, work_orig);
         fftw_execute(fwd_orig_b);   // work_orig -> b_hat
     } else {
-        // Input is already in Fourier space(len == N)
+        // Input is already in Fourier space (length N).
         std::copy(a, a + N, a_hat);
         std::copy(b, b + N, b_hat);
     }

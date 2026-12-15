@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """
 dno_animate.py — 从 DNO 输出文件生成 η–x 与 β–x 的演化视频/动图（单 Y 轴）
-                 并可选地在图例中显示每时刻的能量/动量（EVI.txt）
+                 并可选地在图例中显示每时刻的能量/动量/体积（EVI.txt）
 
 输入：
     eta.txt   自由表面高程
     beta.txt  变底部高程
-    EVI.txt   能量/动量时间历程（可选）：每行 t,Ek,Ep,I（逗号分隔，无表头）
+    EVI.txt   能量/动量/体积时间历程（可选）：每行 t,Ek,Ep,I,V（逗号分隔，无表头）
 文件格式（eta.txt / beta.txt）：
     第 1 行：0, x0, x1, ..., x_{N-1}
     后续行：t_i, f(x0), f(x1), ..., f(x_{N-1})
+
+默认输入输出路径都在 results/ 目录下，可通过命令行参数覆盖。
 
 显示变换：
     η_display = η * eta_scale
@@ -297,7 +299,7 @@ def build_animation(
     # 给顶部 info_text 和 ax.set_title 都留足空间
     fig.subplots_adjust(top=0.86, bottom=0.10, left=0.08, right=0.97)
 
-    # ---- 图例标题：仅保留 EVI（能量/动量），时间移到全局标题 ----
+    # ---- 图例标题：仅保留 EVI（能量/动量/体积），时间移到全局标题 ----
     def format_legend_info(k: int) -> str:
         if E_total is None:
             return ""  # 没有 EVI 数据时，图例不需要额外标题
@@ -365,7 +367,7 @@ def build_animation(
 def main():
     ap = argparse.ArgumentParser(
         description="根据 DNO 输出文件生成 η–x 与 β–x 的演化动画（单 Y 轴，"
-                    "可选叠加 EVI 能量/动量显示）"
+                    "可选叠加 EVI 能量/动量/体积显示）"
     )
     ap.add_argument("--eta",  default="results/eta.txt",
                     help="η 数据文件（默认 results/eta.txt）")

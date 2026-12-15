@@ -1,9 +1,9 @@
 #include "var_op_function.h"
 #include <cmath>
 
-// global fft_op object - external initialization required
+// Global 1D FFT object; initialized by the application.
 std::unique_ptr<fft_op> fft_obj;
-// global lowpass filter parameters - external initialization required
+// Low-pass filter settings; read when filtering is enabled.
 LowPassFilterParams g_filter;
 
 /**
@@ -214,7 +214,7 @@ std::vector<double> build_lowpass_transfer(
     }
 
     // -------------------------------------------------------------
-    // Exponential: H(k) = exp(-alpha * (|k|/k_cut)^m)
+    // Exponential: H(k) = exp(-alpha * ( |k|/(k_cut*width) )^m)
     //
     // -------------------------------------------------------------
     case LowPassType::Exponential:
@@ -229,7 +229,7 @@ std::vector<double> build_lowpass_transfer(
     }
 
     // -------------------------------------------------------------
-    // Gaussian: H(k) = exp(-0.5 * (|k|/sigma)^2)
+    // Gaussian: H(k) = exp(-0.5 * ( |k|/(k_cut*width) )^2)
     // sigma = k_cut * width.
     // -------------------------------------------------------------
     case LowPassType::Gaussian:
@@ -243,15 +243,11 @@ std::vector<double> build_lowpass_transfer(
         break;
     }
     // -------------------------------------------------------------
-    // Five-point smooth taper (基于给定的余弦公式):
+    // Five-point smooth taper:
     //
-    //   A(k) = 1/8 * [ 5 + 4*cos(pi*|k|/k_cut) - cos(2*pi*|k|/k_cut) ]
-    //
-    // - A(0) = 1
-    // - A(k_cut) = 0
-    // - 当 |k| > k_cut 时，强制截断为 0，防止高频震荡反弹。
-    // 
-    // 而是直接使用 k_cut 作为公式中的 k_N。
+    //   sigma = k_cut * width
+    //   A(k) = [5 + 4*cos(pi*|k|/sigma) - cos(2*pi*|k|/sigma)] / 8
+    //          for |k| <= sigma, otherwise A(k) = 0.
     // -------------------------------------------------------------
     case LowPassType::FivePoint:
     {

@@ -3,7 +3,9 @@
 
 The test writes RMSE and relative-L2 error for every (M, Mb) pair,
 once with dealiasing and once without. Each Mb gets its own panel,
-with the two dealiasing modes overlaid.
+with the two dealiasing modes overlaid. The script writes
+`dno_convergence_RMSE.png` and `dno_convergence_RelL2.png` into the output
+directory (default: same as the data directory).
 """
 
 import argparse

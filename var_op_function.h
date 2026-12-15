@@ -1,5 +1,7 @@
 #ifndef VAR_OP_FUNCTION_H
 #define VAR_OP_FUNCTION_H
+
+// 1D FFT, numerical quadrature and low-pass filtering utilities.
 #include <cmath>
 #include <algorithm>
 #include <vector>
@@ -109,9 +111,10 @@ inline std::vector<double> linspace(double start, double end, size_t num, bool e
  *     [0, 1.25, 2.5, 3.75, -5.0, -3.75, -2.5, -1.25]
  *
  * @param n Number of samples in the signal.
- * @param d Sampling interval (seconds between samples).
+ * @param d Sampling interval (the inverse of the frequency unit,
+ *          for example seconds or meters).
  *
- * @return Frequency bins in Hz.
+ * @return Frequency bins in cycles per unit of d.
  *
  * @throws std::invalid_argument if n == 0 or d <= 0.
  *
@@ -151,7 +154,7 @@ inline std::vector<double> fftfreq(std::size_t n, double d)
 
     return freq;
 }
-// declare useful functions
+// RMSE and relative L2 error for complex-valued vectors
 std::pair<double, double> compute_l2_error(const std::vector<std::complex<double>>& orig, const std::vector<std::complex<double>>& rec);
 
 // 均匀网格上的数值积分工具
@@ -169,7 +172,7 @@ enum class QuadMethod {
 };
 
 // 通用复化 Newton-Cotes:
-//   w 为归一化权重(含 h 的除法), w.size()-1 为每个区段的区间数 m
+//   w 为归一化权重（未乘 dx），w.size()-1 为每个区段的区间数 m
 //   要求 (N-1) % m == 0
 template <typename T>
 T integrate_newton_cotes(const std::vector<T>& f, double dx,
@@ -307,6 +310,7 @@ public:
     ifft(const std::vector<std::complex<double>>& input);
 };
 
+// Global 1D FFT interface used by the project.
 using fft_op = fft1d;
 
 // =====================================================================
@@ -316,26 +320,25 @@ using fft_op = fft1d;
 /**
  * @brief Available low-pass filter types.
  *
- * All filters accept a cut-off wavenumber k_cut and act on the
- * magnitude |k| of each wavenumber in k_axis. Components with
- * |k| <= k_cut are (approximately) preserved, components with
- * |k| > k_cut are attenuated.
+ * All filters act on the magnitude |k| of each wavenumber in k_axis
+ * and attenuate high wavenumbers. The concrete transfer function of
+ * each type is defined in build_lowpass_transfer().
  */
 enum class LowPassType {
     Ideal,        ///< Sharply truncates |k| > k_cut.        (Gibbs ringing)
-    Exponential,  ///< exp(-(|k|/k_cut)^order).             (Very smooth)
+    Exponential,  ///< exp(-alpha * ( |k|/(k_cut*width) )^m).             (Very smooth)
     Gaussian,     ///< exp(-0.5*(|k|/sigma)^2).             (Smooth)
-    FivePoint,    ///< Five-point 
+    FivePoint,    ///< Five-point cosine taper.
     Butterworth   ///< 1 / sqrt(1 + (|k|/k_cut)^(2*order)).
 };
 
 struct LowPassFilterParams {
     LowPassType type;
-    double k_cut;
-    double width = 1.0;  // transition width for smooth filters
+    double k_cut;         // cutoff wavenumber
+    double width = 1.0;   // cutoff multiplier for Exponential/Gaussian/FivePoint
     double alpha = 36.0;  // parameter for Exponential filter
     double m = 36.0;      // parameter for Exponential filter
-    double order = 2.0;  // filter order for Butterworth
+    double order = 2.0;   // filter order for Butterworth
 };
 
 
@@ -349,15 +352,15 @@ struct LowPassFilterParams {
  *
  * @return Vector<double> H(k) of the same length as k_axis.
  *
- * @throws std::invalid_argument if k_cut <= 0, k_axis empty,
- *         or width <= 0 for smooth filters.
+ * @throws std::invalid_argument if k_axis is empty, or if k_cut,
+ *         width, alpha, m, or order is not positive.
  */
 std::vector<double> build_lowpass_transfer(
     const std::vector<double>& k_axis);
 
-// global fft_op object - external initialization required
+// Global 1D FFT object; initialized by the application.
 extern std::unique_ptr<fft_op> fft_obj;
-// global lowpass filter parameters - external initialization required if use filter
+// Low-pass filter settings; read when filtering is enabled.
 extern LowPassFilterParams g_filter;
 
-#endif//VAR_OP_FUNCTION_H
+#endif // VAR_OP_FUNCTION_H

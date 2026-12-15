@@ -7,6 +7,8 @@
 DNOConfig g_cfg;
 DNOBuf g_buf;
 
+// Resize all reusable buffers for N grid points and the current g_cfg.M/Mb.
+// Power tables always have at least two rows so that index 1 is valid.
 void DNOBuf::resize(size_t N)
 {
     if (N == 0) {
@@ -34,6 +36,7 @@ void DNOBuf::resize(size_t N)
     fit(eta_err); fit(xi_err);
     fit(k_tanh); fit(k_sech);
 
+    // G1/G2 row tables are indexed by m0 * (M + 1) + m1.
     const size_t rows =
         (static_cast<size_t>(g_cfg.M) + 1) *
         (static_cast<size_t>(g_cfg.Mb) + 1);
@@ -45,6 +48,7 @@ void DNOBuf::resize(size_t N)
         for (auto& row : G2_rows) row.resize(N);
     }
 
+    // Number of power rows for eta, beta and k; at least two rows are kept.
     const int eo = std::max(g_cfg.M + 1, 2);
     const int bo = std::max(g_cfg.Mb + 1, 2);
     const int ko = std::max(eo, bo);
@@ -68,6 +72,9 @@ void DNOBuf::resize(size_t N)
     f_V.resize(N);
 }
 
+// Fourier-space product out = a * b.
+// With dealiasing enabled this is a zero-padded product; otherwise it is a
+// plain FFT product. out may alias a or b.
 void mul_hat(DNOVec& out, const DNOVec& a, const DNOVec& b)
 {
     if (g_cfg.dealias) {
@@ -84,49 +91,58 @@ void mul_hat(DNOVec& out, const DNOVec& a, const DNOVec& b)
 
 namespace {
 
+// Element-wise helpers on Fourier coefficient vectors.
 inline void zero(DNOVec& v)
 {
     std::fill(v.begin(), v.end(), DNOComp(0.0, 0.0));
 }
 
+// Multiply every coefficient by a scalar.
 inline void scale(DNOVec& v, double a)
 {
     for (auto& z : v) z *= a;
 }
 
+// a += s * b.
 inline void add_vec(DNOVec& a, const DNOVec& b, double s = 1.0)
 {
     for (size_t i = 0; i < a.size(); ++i) a[i] += s * b[i];
 }
 
+// Multiply by D^p, where D = -i d/dx has multiplier k in Fourier space.
 inline void mul_k(DNOVec& v, int p)
 {
     const auto& kp = g_buf.k_pow[p];
     for (size_t i = 0; i < v.size(); ++i) v[i] *= kp[i];
 }
 
+// Multiply by the diagonal operator tanh(h0 * D).
 inline void mul_tanh(DNOVec& v)
 {
     const auto& t = g_buf.k_tanh;
     for (size_t i = 0; i < v.size(); ++i) v[i] *= t[i];
 }
 
+// Multiply by the diagonal operator sech(h0 * D).
 inline void mul_sech(DNOVec& v)
 {
     const auto& s = g_buf.k_sech;
     for (size_t i = 0; i < v.size(); ++i) v[i] *= s[i];
 }
 
+// Row accessors for the flattened (m0, m1) tables.
 inline DNOVec& G1_row(int m0, int m1)
 {
     return g_buf.G1_rows[m0 * (g_cfg.M + 1) + m1];
 }
 
+// Access the G2 row for (m0, m1).
 inline DNOVec& G2_row(int m0, int m1)
 {
     return g_buf.G2_rows[m0 * (g_cfg.M + 1) + m1];
 }
 
+// Precompute k^p and the diagonal factors tanh(h0*k) and sech(h0*k).
 void set_k_pow()
 {
     auto& b = g_buf;
@@ -144,6 +160,7 @@ void set_k_pow()
     }
 }
 
+// Compute Fourier powers eta^p and beta^p using the current dealiasing mode.
 void set_powers(const DNOVec& eta, const DNOVec& beta)
 {
     auto& b = g_buf;
@@ -161,6 +178,13 @@ void set_powers(const DNOVec& eta, const DNOVec& beta)
     }
 }
 
+// Fill G1(0, m1) for m1 = 0..M.
+//   G1(0,0) = D tanh(h0D) xi
+//   For m1 >= 1:
+//     D^m1 * eta^m1/m1! * D xi          (times tanh(h0D) when m1 is even)
+//     - sum_{l odd}  D^l tanh(h0D) eta^l/l! G1(0, m1-l)
+//     - sum_{l even} D^l eta^l/l! G1(0, m1-l)
+// Odd and even sums run over 1 <= l <= m1 with the respective parity.
 void G1_0_m1_2d(const DNOVec& xi)
 {
     auto& b = g_buf;
@@ -198,6 +222,11 @@ void G1_0_m1_2d(const DNOVec& xi)
     }
 }
 
+// Fill G2(0, m1) for m1 = 0..M.
+//   G2(0,0) = sech(h0D) gamma
+//   For m1 >= 1:
+//     D^(m1-1) sech(h0D) eta^m1/m1! D gamma   (only for even m1)
+//     - sum_{l odd} D^(l-1) sech(h0D) eta^l/l! G1(0, m1-l)
 void G2_0_m1_2d(const DNOVec& gamma)
 {
     auto& b = g_buf;
@@ -231,6 +260,8 @@ void G2_0_m1_2d(const DNOVec& gamma)
     }
 }
 
+// Fill G1(m0, 0) for m0 = 1..Mb:
+//   G1(m0,0) = -sum_{l odd} D^l sech(h0D) beta^l/l! D G2(m0-l, 0).
 void G1_m0_0_2d()
 {
     auto& b = g_buf;
@@ -252,6 +283,10 @@ void G1_m0_0_2d()
     }
 }
 
+// Fill G2(m0, 0) for m0 = 1..Mb:
+//   G2(0,0) = sech(h0D) gamma
+//   G2(m0,0) = +sum_{l odd}  D^(l-1) tanh(h0D) beta^l/l! D G2(m0-l, 0)
+//              -sum_{l even} D^(l-1) beta^l/l! D G2(m0-l, 0).
 void G2_m0_0_2d(const DNOVec& gamma)
 {
     auto& b = g_buf;
@@ -285,6 +320,10 @@ void G2_m0_0_2d(const DNOVec& gamma)
     }
 }
 
+// Fill G1(m0, m1) for m0 >= 1 and m1 = 1..M:
+//   - sum_{l even} D^l eta^l/l! G1(m0, m1-l)
+//   - sum_{l odd}  D^l tanh(h0D) eta^l/l! G1(m0, m1-l)
+//   - sum_{l odd}  D^l sech(h0D) beta^l/l! D G2(m0-l, m1).
 void G1_m0_m1_2d(int m0)
 {
     auto& b = g_buf;
@@ -321,6 +360,10 @@ void G1_m0_m1_2d(int m0)
     }
 }
 
+// Fill G2(m0, m1) for m0 >= 1 and m1 = 1..M:
+//   - sum_{l even} D^(l-1) beta^l/l! D G2(m0-l, m1)
+//   - sum_{l odd}  D^(l-1) sech(h0D) eta^l/l! G1(m0, m1-l)
+//   + sum_{l odd}  D^(l-1) tanh(h0D) beta^l/l! D G2(m0-l, m1).
 void G2_m0_m1_2d(int m0)
 {
     auto& b = g_buf;
@@ -358,6 +401,9 @@ void G2_m0_m1_2d(int m0)
     }
 }
 
+// Build all G1 rows from xi and sum them into g_buf.G1.
+// The G1 recurrence also uses G2 rows evaluated with xi, so the G2 table is
+// first built from xi. Only G1_rows are summed here.
 void G1_2d(const DNOVec& xi)
 {
     G1_0_m1_2d(xi);
@@ -376,6 +422,8 @@ void G1_2d(const DNOVec& xi)
     }
 }
 
+// Build all G2 rows from gamma and sum them into g_buf.G2.
+// G1 rows are also rebuilt as intermediate terms required by the recurrence.
 void G2_2d(const DNOVec& gamma)
 {
     G1_0_m1_2d(gamma);
@@ -396,6 +444,8 @@ void G2_2d(const DNOVec& gamma)
 
 } // namespace
 
+// Validate the inputs, resize the global buffers and rebuild all spectral
+// power tables for the current eta, beta and g_cfg.
 void init_DNO_workspace_2d(const DNOVec& eta_hat, const DNOVec& beta_hat)
 {
     if (!fft_obj || !dealiaser) {
@@ -420,6 +470,8 @@ void init_DNO_workspace_2d(const DNOVec& eta_hat, const DNOVec& beta_hat)
     set_powers(eta_hat, beta_hat);
 }
 
+// Evaluate d eta/dt = G(beta, eta)[xi, gamma] = sum(G1_rows) + sum(G2_rows).
+// The workspace must have been initialized with init_DNO_workspace_2d().
 void partial_eta_partial_t_2d(
     const DNOVec& xi_hat,
     const DNOVec& gamma_hat,
@@ -443,6 +495,8 @@ void partial_eta_partial_t_2d(
     }
 }
 
+// Evaluate d xi/dt using the provided G = d eta/dt. Nonlinear products are
+// formed through mul_hat and are dealiased when g_cfg.dealias is true.
 void partial_xi_partial_t_2d(
     const DNOVec& xi_hat,
     const DNOVec& G_hat,

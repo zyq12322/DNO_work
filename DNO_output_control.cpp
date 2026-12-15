@@ -6,6 +6,7 @@
 
 std::unique_ptr<DNOOutputRecorder> recorder;
 
+// Open the output files and write their headers if recording is enabled.
 DNOOutputRecorder::DNOOutputRecorder()
 {
     record_ = g_cfg.out_on
@@ -28,6 +29,7 @@ DNOOutputRecorder::DNOOutputRecorder()
             "DNOOutputRecorder: cannot open output files");
     }
 
+    // Preallocate the shared working buffers.
     g_buf.resize(g_cfg.x_axis.size());
 
     eta_out << std::setprecision(16);
@@ -79,6 +81,7 @@ void DNOOutputRecorder::record(
     std::fill(b.gamma_hat.begin(), b.gamma_hat.end(), DNOComp(0.0, 0.0));
     g_cfg.bc_func(t, b.beta_hat, b.gamma_hat);
 
+    // Refresh the operator workspace for the diagnostic G = d eta/dt.
     init_DNO_workspace_2d(eta_hat, b.beta_hat);
 
     b.eta_phy = fft_obj->ifft(eta_hat);
@@ -90,6 +93,13 @@ void DNOOutputRecorder::record(
     for (size_t i = 0; i < N; ++i) {
         b.eta_x_hat[i] = ImUnit * g_cfg.k_axis[i] * eta_hat[i];
     }
+
+    // Energy diagnostics:
+    //   Ek = 0.5 * integral(xi * G dx)
+    //   Ep = 0.5 * g * integral(eta^2 dx)
+    //   I  = integral(xi * eta_x dx)
+    //   V  = integral((eta - beta + h0) dx)
+    // Products are formed with mul_hat and follow g_cfg.dealias.
 
     // Kinetic energy integrand
     mul_hat(b.tmp1, xi_hat, b.G_hat);
@@ -119,6 +129,7 @@ void DNOOutputRecorder::record(
                  + g_cfg.h0;
     }
 
+    // Periodic trapezoidal quadrature is spectrally accurate for smooth periodic fields.
     const double dx = g_cfg.x_axis[1] - g_cfg.x_axis[0];
     const QuadMethod qm = QuadMethod::PeriodicTrap;
 

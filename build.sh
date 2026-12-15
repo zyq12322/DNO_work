@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # =====================================================================
-# DNO 项目编译 + 运行脚本
+# DNO 项目编译、运行与动画生成脚本
 #
 # 用法：
-#   ./build.sh              # 编译 + 运行
+#   ./build.sh              # 编译 + 运行 + 生成动画（同 all）
 #   ./build.sh build        # 只编译
-#   ./build.sh run          # 只运行（不编译）
-#   ./build.sh clean        # 清理构建产物
+#   ./build.sh run          # 只运行（不重新编译）
+#   ./build.sh animate      # 只根据 results/ 中的数据生成动画
+#   ./build.sh clean        # 清理构建产物（build/），不删除 results/
+#   ./build.sh all          # 编译 + 运行 + 生成动画
+#
+# 模拟结果和动画写入 results/ 目录。
 #
 # 依赖：g++ (C++17)、FFTW3 (libfftw3)
 #   Debian/Ubuntu: sudo apt install build-essential libfftw3-dev
