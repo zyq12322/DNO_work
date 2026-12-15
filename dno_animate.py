@@ -367,13 +367,13 @@ def main():
         description="根据 DNO 输出文件生成 η–x 与 β–x 的演化动画（单 Y 轴，"
                     "可选叠加 EVI 能量/动量显示）"
     )
-    ap.add_argument("--eta",  default="eta.txt",
-                    help="η 数据文件（默认 eta.txt）")
-    ap.add_argument("--beta", default="beta.txt",
-                    help="β 数据文件（默认 beta.txt）")
-    ap.add_argument("--evi",  default="EVI.txt",
-                    help="EVI 数据文件（默认 EVI.txt；传 '' 表示禁用）")
-    ap.add_argument("--out",  default="eta_beta_animation.mp4",
+    ap.add_argument("--eta",  default="results/eta.txt",
+                    help="η 数据文件（默认 results/eta.txt）")
+    ap.add_argument("--beta", default="results/beta.txt",
+                    help="β 数据文件（默认 results/beta.txt）")
+    ap.add_argument("--evi",  default="results/EVI.txt",
+                    help="EVI 数据文件（默认 results/EVI.txt；传 '' 表示禁用）")
+    ap.add_argument("--out",  default="results/eta_beta_animation.mp4",
                     help="输出文件名；后缀决定格式（.mp4 / .gif）")
     ap.add_argument("--fps",  type=int, default=20,
                     help="帧率，默认 20")
@@ -392,8 +392,8 @@ def main():
     ap.add_argument("--mode", choices=["surface", "spectrum", "both"],
                     default="surface",
                     help="画什么：surface=η–x 动画；spectrum=η̂(k) 动画；both=两者都画")
-    ap.add_argument("--spectrum-out", default="eta_spectrum.mp4",
-                    help="谱动画输出文件名（默认 eta_spectrum.mp4）")
+    ap.add_argument("--spectrum-out", default="results/eta_spectrum.mp4",
+                    help="谱动画输出文件名（默认 results/eta_spectrum.mp4）")
     ap.add_argument("--which", choices=["abs", "real", "imag"], default="abs",
                     help="谱动画画 |η̂| / Re η̂ / Im η̂（默认 abs）")
     ap.add_argument("--kmin", type=float, default=None,

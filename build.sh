@@ -3,10 +3,10 @@
 # DNO 项目编译 + 运行脚本
 #
 # 用法：
-#   ./build_and_run.sh              # 编译 + 运行
-#   ./build_and_run.sh build        # 只编译
-#   ./build_and_run.sh run          # 只运行（不编译）
-#   ./build_and_run.sh clean        # 清理构建产物
+#   ./build.sh              # 编译 + 运行
+#   ./build.sh build        # 只编译
+#   ./build.sh run          # 只运行（不编译）
+#   ./build.sh clean        # 清理构建产物
 #
 # 依赖：g++ (C++17)、FFTW3 (libfftw3)
 #   Debian/Ubuntu: sudo apt install build-essential libfftw3-dev
@@ -19,6 +19,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${PROJECT_DIR}/build"
 BIN="${BUILD_DIR}/dno_main"
+RESULT_DIR="${PROJECT_DIR}/results"
 
 # 源文件（按需增删）
 SRCS=(
@@ -100,15 +101,16 @@ do_build() {
 }
 
 do_run() {
-    [[ -x "$BIN" ]] || die "可执行文件不存在: $BIN（先运行 ./build_and_run.sh build）"
+    [[ -x "$BIN" ]] || die "可执行文件不存在: $BIN（先运行 ./build.sh build）"
+    mkdir -p "$RESULT_DIR"
     log "运行 $BIN"
-    # 在项目目录下运行，输出文件（eta.txt 等）写在当前目录
-    ( cd "$PROJECT_DIR" && "$BIN" )
+    # 在 results 目录下运行，输出文件（eta.txt 等）写在 results 下
+    ( cd "$RESULT_DIR" && "$BIN" )
     log "运行结束"
     log "输出文件（若启用 recorder）："
     for f in eta.txt xi.txt beta.txt EVI.txt; do
-        if [[ -f "${PROJECT_DIR}/${f}" ]]; then
-            printf '  %-10s %s bytes\n' "$f" "$(stat -c%s "${PROJECT_DIR}/${f}" 2>/dev/null || wc -c < "${PROJECT_DIR}/${f}")"
+        if [[ -f "${RESULT_DIR}/${f}" ]]; then
+            printf '  %-10s %s bytes\n' "$f" "$(stat -c%s "${RESULT_DIR}/${f}" 2>/dev/null || wc -c < "${RESULT_DIR}/${f}")"
         fi
     done
 }
@@ -119,11 +121,12 @@ do_animate() {
     command -v python3 >/dev/null 2>&1 || die "找不到 python3"
 
     # 输入/输出全部用绝对路径，避免依赖调用时的工作目录
-    local eta="${PROJECT_DIR}/eta.txt"
-    local beta="${PROJECT_DIR}/beta.txt"
-    local evi="${PROJECT_DIR}/EVI.txt"
-    local out_surface="${PROJECT_DIR}/surface.mp4"
-    local out_spec="${PROJECT_DIR}/spec.mp4"
+    mkdir -p "$RESULT_DIR"
+    local eta="${RESULT_DIR}/eta.txt"
+    local beta="${RESULT_DIR}/beta.txt"
+    local evi="${RESULT_DIR}/EVI.txt"
+    local out_surface="${RESULT_DIR}/surface.mp4"
+    local out_spec="${RESULT_DIR}/spec.mp4"
 
     local evi_arg=()
     if [[ -f "$evi" ]]; then
