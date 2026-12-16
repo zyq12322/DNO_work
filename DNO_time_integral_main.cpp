@@ -11,13 +11,13 @@
 
 int main() {
     // 1. 基本参数
-    const size_t N = 4096;                 // 空间网格点数
+    const size_t N = 2048;                 // 空间网格点数
     const double L = 64.0 * M_PI;          // 计算域长度
     const double dx = L / N;               // 网格间距
-    const double a = 0.1;                  // 一阶波幅
+    const double a = 0.05;                  // 一阶波幅
     const double g = 9.81;                 // 重力加速度
     const double k = 1.0;                  // 波数
-    const double h = 11.0;                 // 实际水深
+    const double h = 10.0;                 // 实际水深
     const double mean_depth = 10.0;        // DNO 平均水深 h0
     // 线性色散关系
     const double omega = std::sqrt(g * k * std::tanh(k * h));
@@ -83,11 +83,11 @@ int main() {
         xi_phy[i] = xi1 + xi2;
 
         // 加高斯窗
-        eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/22.0, 36.0) );
-        xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/22.0, 36.0) );
+        eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/23.0, 36.0) );
+        xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/23.0, 36.0) );
     }
     // 循环前移保证周期性
-    const size_t shift = 1536;
+    const size_t shift = 704;
     std::rotate(eta_phy.begin(), eta_phy.begin() + shift, eta_phy.end());
     std::rotate(xi_phy.begin(),  xi_phy.begin()  + shift, xi_phy.end());
 
