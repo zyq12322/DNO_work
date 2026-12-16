@@ -41,55 +41,23 @@ int main() {
     std::vector<double> eta_phy(N), xi_phy(N);
 
     // 相位 θ = kx - ωt；t = 0 时 θ = kx
-    const double sigma = std::tanh(k * h);
-    const double sh = std::sinh(k * h);
 
-    // eta = 常数项 + 一阶谐波 + 二阶谐波
-    // 常数项（平均水位下降 / set-down）
-    const double eta0 = - (k * a * a) / (2.0 * std::sinh(2.0 * k * h));
-
-    // 二阶谐波系数
-    const double eta2_coef = (k * a * a / 4.0) * (3.0 - sigma * sigma) / (sigma * sigma * sigma);
-
-    // 势 ξ 的系数
-    // 一阶势系数
-    const double xi1_coef = a * g / omega;
-    // 二阶势系数：分母为 8 sinh^4(kh)
-    const double xi2_coef = (3.0 * a * a * omega) / (8.0 * std::pow(sh, 4));
-
+    // eta/xi Airy wave
     for (size_t i = 0; i < N; ++i) {
         const double theta = k * x_grid[i];      // t = 0 时 θ = kx
 
-        // η：常数项 + 一阶 + 二阶
-        eta_phy[i] = eta0
-                   + a * std::cos(theta)
-                   + eta2_coef * std::cos(2.0 * theta);
-        
+        eta_phy[i] = a * std::cos(theta);
 
-        // ξ（自由表面势 Φ|_{z=η}）：一阶 + 二阶
-        // z = η 为自由表面高程，水深取 h
-        const double z_plus_d = eta_phy[i] + h;
+        xi_phy[i] = a * g / omega * std::sin(theta);
 
-        // 一阶 Airy 势
-        const double xi1 = xi1_coef
-                         * std::cosh(k * z_plus_d) / std::cosh(k * h)
-                         * std::sin(theta);
-
-        // 二阶 Stokes 势
-        const double xi2 = xi2_coef
-                         * std::cosh(2.0 * k * z_plus_d)
-                         * std::sin(2.0 * theta);
-
-        xi_phy[i] = xi1 + xi2;
-
-        // 加高斯窗
-        eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/23.0, 36.0) );
-        xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/23.0, 36.0) );
+        // // 加高斯窗
+        // eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/25.0, 36.0) );
+        // xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/25.0, 36.0) );
     }
-    // 循环前移保证周期性
-    const size_t shift = 704;
-    std::rotate(eta_phy.begin(), eta_phy.begin() + shift, eta_phy.end());
-    std::rotate(xi_phy.begin(),  xi_phy.begin()  + shift, xi_phy.end());
+    // // 循环前移保证周期性
+    // const size_t shift = 704;
+    // std::rotate(eta_phy.begin(), eta_phy.begin() + shift, eta_phy.end());
+    // std::rotate(xi_phy.begin(),  xi_phy.begin()  + shift, xi_phy.end());
 
     // 将初始条件转换为 Fourier 系数
     DNOState state;
@@ -101,10 +69,10 @@ int main() {
     // 平坦底部的底部位移 beta = h0 - h = -1，gamma = d beta/dt = 0。
     // beta0 只做一次 FFT，回调只复制它并将 gamma 清零。
     std::vector<double> beta0_phy(N);
-    for (size_t i = 0; i < N; ++i) {
-        const double theta = k / 2.0 * x_grid[i];
-        beta0_phy[i] = std::sin(theta) * std::exp(- std::pow((theta-L/4.0)/12.0, 36.0) );
-    }
+    // for (size_t i = 0; i < N; ++i) {
+    //     const double theta = k / 2.0 * x_grid[i];
+    //     beta0_phy[i] = std::sin(theta) * std::exp(- std::pow((theta-L/4.0)/12.0, 36.0) );
+    // }
     const DNOVec beta0 = fft_obj->fft(
         double_to_complex_real(beta0_phy));
     
@@ -117,7 +85,9 @@ int main() {
     g_cfg.Mb        = 5;
     g_cfg.dealias   = true;
     g_cfg.t0        = 0.0;
-    g_cfg.t_end     = 50.0;
+    g_cfg.t_end     = 10.0;
+    g_cfg.Ta        = 4.0 * period;
+    g_cfg.adj_order = 2.0;
     g_cfg.x_axis    = x_grid;
     g_cfg.k_axis    = k_axis;
     g_cfg.k_max     = std::abs(*std::max_element(
@@ -128,7 +98,7 @@ int main() {
         std::fill(gamma_hat.begin(), gamma_hat.end(), DNOComp(0.0, 0.0));
     };
     g_cfg.dt_init   = 2e-3;
-    g_cfg.filter_dt = 0.01;
+    g_cfg.filter_dt = 0.008;
     g_cfg.rtol      = 5e-12;
     g_cfg.atol      = 1e-12;
     g_cfg.max_steps = 1000000;
@@ -172,6 +142,8 @@ int main() {
     std::cout << "  dealias     = " << (g_cfg.dealias ? "true" : "false") << "\n";
     std::cout << "  t0          = " << g_cfg.t0 << "\n";
     std::cout << "  t_end       = " << g_cfg.t_end << "\n";
+    std::cout << "  Ta          = " << g_cfg.Ta << "\n";
+    std::cout << "  adj_order   = " << g_cfg.adj_order << "\n";
     std::cout << "  x_axis      = N=" << g_cfg.x_axis.size()
               << ", x[0]=" << g_cfg.x_axis.front()
               << ", x[N-1]=" << g_cfg.x_axis.back() << "\n";

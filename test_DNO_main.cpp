@@ -97,7 +97,7 @@ int main() {
                 g_cfg.Mb = mb;
 
                 init_DNO_workspace_2d(eta_hat, beta_hat);
-                partial_eta_partial_t_2d(xi_hat, gamma_hat, GC_hat);
+                partial_eta_partial_t_2d(0, xi_hat, gamma_hat, GC_hat);
 
                 auto [rmse, rel_err] = compute_l2_error(GC_hat, GE_hat);
 

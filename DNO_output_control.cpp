@@ -94,7 +94,7 @@ void DNOOutputRecorder::record(
     b.xi_phy = fft_obj->ifft(xi_hat);
     b.beta_phy = fft_obj->ifft(b.beta_hat);
 
-    partial_eta_partial_t_2d(xi_hat, b.gamma_hat, b.G_hat);
+    partial_eta_partial_t_2d(t, xi_hat, b.gamma_hat, b.G_hat);
 
     for (size_t i = 0; i < N; ++i) {
         b.eta_x_hat[i] = ImUnit * g_cfg.k_axis[i] * eta_hat[i];

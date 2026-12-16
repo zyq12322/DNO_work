@@ -33,8 +33,8 @@ void dno_rhs(
     g_cfg.bc_func(t, g_buf.beta_hat, g_buf.gamma_hat);
 
     init_DNO_workspace_2d(eta, g_buf.beta_hat);
-    partial_eta_partial_t_2d(xi, g_buf.gamma_hat, deta);
-    partial_xi_partial_t_2d(xi, deta, dxi);
+    partial_eta_partial_t_2d(t, xi, g_buf.gamma_hat, deta);
+    partial_xi_partial_t_2d(t, xi, deta, dxi);
 }
 
 // Apply the low-pass transfer function H to eta and xi spectra.

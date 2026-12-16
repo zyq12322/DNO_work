@@ -37,6 +37,8 @@ struct DNOConfig {
 
     double t0 = 0.0;          // integration start time
     double t_end = 0.0;       // integration end time
+    double Ta = -1.0;          // nolinear relaxation time for adjustment initialization scheme(closed if <= 0)
+    double adj_order = 2.0;   // nolinear relaxation expo for adjustment initialization scheme(unused if Ta <= 0)
     std::vector<double> x_axis; // physical grid
     std::vector<double> k_axis; // angular wavenumber axis (rad/m)
     double k_max = 0.0;       // max |k|, used by the low-pass filter
@@ -134,6 +136,7 @@ void init_DNO_workspace_2d(const DNOVec& eta_hat, const DNOVec& beta_hat);
 
 // d eta / dt = G(beta, eta)[xi, gamma]
 void partial_eta_partial_t_2d(
+    double t,
     const DNOVec& xi_hat,
     const DNOVec& gamma_hat,
     DNOVec& eta_t_hat);
@@ -141,6 +144,7 @@ void partial_eta_partial_t_2d(
 // d xi / dt = -g*eta - 0.5*(xi_x^2 - G^2 - 2*eta_x*xi_x*G)/(1 + eta_x^2)
 // G_hat is the d eta/dt returned by partial_eta_partial_t_2d.
 void partial_xi_partial_t_2d(
+    double t,
     const DNOVec& xi_hat,
     const DNOVec& G_hat,
     DNOVec& xi_t_hat);

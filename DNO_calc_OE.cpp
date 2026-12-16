@@ -473,6 +473,7 @@ void init_DNO_workspace_2d(const DNOVec& eta_hat, const DNOVec& beta_hat)
 // Evaluate d eta/dt = G(beta, eta)[xi, gamma] = sum(G1_rows) + sum(G2_rows).
 // The workspace must have been initialized with init_DNO_workspace_2d().
 void partial_eta_partial_t_2d(
+    double t,
     const DNOVec& xi_hat,
     const DNOVec& gamma_hat,
     DNOVec& eta_t_hat)
@@ -487,17 +488,29 @@ void partial_eta_partial_t_2d(
     }
 
     G1_2d(xi_hat);
+    DNOVec G1_xi_linear = G1_row(0, 0);
     G2_2d(gamma_hat);
+    DNOVec G2_gamma_linear = G2_row(0, 0);
 
     eta_t_hat.resize(xi_hat.size());
-    for (size_t i = 0; i < xi_hat.size(); ++i) {
-        eta_t_hat[i] = g_buf.G1[i] + g_buf.G2[i];
+    if (g_cfg.Ta > 0) {
+        double ramp =  1.0 - std::exp( - std::pow((t-g_cfg.t0) / g_cfg.Ta, g_cfg.adj_order) ) ;
+        for (size_t i = 0; i < xi_hat.size(); ++i) {
+            eta_t_hat[i] = G1_xi_linear[i] + (g_buf.G1[i]-G1_xi_linear[i]) * ramp
+             + G2_gamma_linear[i] + (g_buf.G2[i]-G2_gamma_linear[i]) * ramp;
+        }
+    }
+    else {
+        for (size_t i = 0; i < xi_hat.size(); ++i) {
+            eta_t_hat[i] = g_buf.G1[i] + g_buf.G2[i];
+        }
     }
 }
 
 // Evaluate d xi/dt using the provided G = d eta/dt. Nonlinear products are
 // formed through mul_hat and are dealiased when g_cfg.dealias is true.
 void partial_xi_partial_t_2d(
+    double t,
     const DNOVec& xi_hat,
     const DNOVec& G_hat,
     DNOVec& xi_t_hat)
@@ -540,10 +553,19 @@ void partial_xi_partial_t_2d(
 
     b.tmp1 = fft_obj->ifft(b.tmp1);
     b.tmp2 = fft_obj->ifft(b.tmp2);
-    for (size_t i = 0; i < xi_hat.size(); ++i) {
-        b.tmp1[i] = -g_cfg.g * b.eta_phy[i]
-                  - 0.5 * b.tmp1[i] / (1.0 + b.tmp2[i]);
-    }
 
+    if (g_cfg.Ta > 0) {
+        double ramp =  1.0 - std::exp( - std::pow((t-g_cfg.t0) / g_cfg.Ta, g_cfg.adj_order) ) ;
+        for (size_t i = 0; i < xi_hat.size(); ++i) {
+            b.tmp1[i] = -g_cfg.g * b.eta_phy[i]
+                    - ramp * 0.5 * b.tmp1[i] / (1.0 + b.tmp2[i]);
+        }
+    }
+    else {
+        for (size_t i = 0; i < xi_hat.size(); ++i) {
+            b.tmp1[i] = -g_cfg.g * b.eta_phy[i]
+                    - 0.5 * b.tmp1[i] / (1.0 + b.tmp2[i]);
+        }
+    }
     xi_t_hat = fft_obj->fft(b.tmp1);
 }
