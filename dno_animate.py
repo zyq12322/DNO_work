@@ -13,6 +13,16 @@ dno_animate.py — 从 DNO 输出文件生成 η–x 与 β–x 的演化视频/
 
 默认输入输出路径都在 results/ 目录下，可通过命令行参数覆盖。
 
+数据清洗：
+    逐行读取结果文件，遇到第一行含 NaN/Inf（或格式异常）时停止，
+    该行及之后的数据不参与绘图；eta、beta、EVI 取共同稳定时间区间。
+    若 eta 同目录存在 xi.txt，也会用其稳定区间约束动画范围（xi 不绘图）。
+
+Y 轴：
+    表面动画默认随帧逐步扩展（只统计 x 显示窗口内的数据），避免后期
+    大振幅压缩前期小波幅；可用 --ymin/--ymax 固定范围。
+    谱动画的纵轴同样随帧逐步扩展。
+
 显示变换：
     η_display = η * eta_scale
     β_display = (β - beta_offset) * beta_scale
@@ -49,39 +59,161 @@ def eta_hat_kt(x: np.ndarray, eta: np.ndarray):
 # ---------------------------------------------------------------------
 # 数据读取
 # ---------------------------------------------------------------------
+def _warn_truncated(path: Path, bad_line: int, bad_reason: str,
+                    bad_t: float | None, last_t: float | None):
+    msg = f"{path}: 第 {bad_line} 行{bad_reason}，该行及之后的数据已忽略"
+    if bad_t is not None and np.isfinite(bad_t):
+        msg += f"（t={bad_t:.6g}）"
+    if last_t is not None:
+        msg += f"；保留至 t={last_t:.6g}"
+    warnings.warn(msg, stacklevel=2)
+
+
 def load_wide_table(path: Path):
     """
     读取「宽表」格式：
         第 1 行  : 0, x0, x1, ..., x_{N-1}
         第 k 行  : t_k, f(x0), f(x1), ..., f(x_{N-1})
     返回 (x, t, F)，F.shape == (nt, N)。
+
+    逐行读取；遇到第一行含 NaN/Inf（或列数/格式异常）时停止，
+    该行及其后的内容都不再读入。
     """
-    data = np.loadtxt(path, delimiter=",")
-    if data.ndim != 2 or data.shape[0] < 2:
-        raise ValueError(f"{path}: 至少需要 1 行表头 + 1 行数据")
-    x = data[0, 1:]
-    t = data[1:, 0]
-    F = data[1:, 1:]
-    return x, t, F
+    with path.open("r", encoding="utf-8") as f:
+        header = None
+        for line in f:
+            if line.strip():
+                header = line
+                break
+        if header is None:
+            raise ValueError(f"{path}: 文件为空")
+
+        header_vals = np.fromstring(header, sep=",")
+        if (header_vals.size < 2
+                or header_vals.size != header.count(",") + 1
+                or not np.isfinite(header_vals).all()):
+            raise ValueError(f"{path}: 表头格式非法或包含非有限值")
+        x = header_vals[1:]
+        expected_cols = x.size + 1
+
+        t_list = []
+        row_list = []
+        bad_line = None
+        bad_reason = None
+        bad_t = None
+        last_t = None
+
+        for lineno, line in enumerate(f, start=2):
+            if not line.strip():
+                continue
+            if line.count(",") != expected_cols - 1:
+                bad_line = lineno
+                bad_reason = "列数或格式异常"
+                break
+            row = np.fromstring(line, sep=",")
+            if row.size != expected_cols:
+                bad_line = lineno
+                bad_reason = "含无法解析的数据"
+                break
+            if not np.isfinite(row).all():
+                bad_line = lineno
+                bad_reason = "含 NaN/Inf"
+                bad_t = float(row[0])
+                break
+            t_list.append(float(row[0]))
+            row_list.append(row[1:])
+            last_t = float(row[0])
+
+    if not row_list:
+        detail = f"（第 {bad_line} 行{bad_reason}）" if bad_line is not None else ""
+        raise ValueError(f"{path}: 没有有效的数据行{detail}")
+
+    if bad_line is not None:
+        _warn_truncated(path, bad_line, bad_reason, bad_t, last_t)
+
+    return x, np.asarray(t_list, dtype=float), np.vstack(row_list)
 
 
 def load_EVI(path: Path):
     """
     读取 EVI.txt：每行 t,Ek,Ep,I,V（5 列，逗号分隔，无表头）。
+    逐行读取；遇到第一行含 NaN/Inf（或列数/格式异常）时停止，
+    该行及其后的内容都不再读入。
     返回 (t, Ek, Ep, I, V)，五者长度相同。
     """
-    data = np.loadtxt(path, delimiter=",")
-    if data.ndim != 2 or data.shape[1] != 5:
-        raise ValueError(
-            f"{path}: 期望 5 列 (t,Ek,Ep,I,V)，实际 shape={data.shape}")
+    rows = []
+    bad_line = None
+    bad_reason = None
+    bad_t = None
+    last_t = None
+
+    with path.open("r", encoding="utf-8") as f:
+        for lineno, line in enumerate(f, start=1):
+            if not line.strip():
+                continue
+            if line.count(",") != 4:
+                bad_line = lineno
+                bad_reason = "列数或格式异常"
+                break
+            row = np.fromstring(line, sep=",")
+            if row.size != 5:
+                bad_line = lineno
+                bad_reason = "含无法解析的数据"
+                break
+            if not np.isfinite(row).all():
+                bad_line = lineno
+                bad_reason = "含 NaN/Inf"
+                bad_t = float(row[0])
+                break
+            rows.append(row)
+            last_t = float(row[0])
+
+    if not rows:
+        detail = f"（第 {bad_line} 行{bad_reason}）" if bad_line is not None else ""
+        raise ValueError(f"{path}: 没有有效的数据行{detail}")
+
+    if bad_line is not None:
+        _warn_truncated(path, bad_line, bad_reason, bad_t, last_t)
+
+    data = np.vstack(rows)
     return data[:, 0], data[:, 1], data[:, 2], data[:, 3], data[:, 4]
 
 
-def padded_range(lo: float, hi: float, pad: float = 0.08):
-    span = hi - lo
-    if span == 0.0:
-        span = max(abs(hi), 1.0)
-    return lo - pad * span, hi + pad * span
+def expanding_y_limits(frame_lo: np.ndarray, frame_hi: np.ndarray, pad: float = 0.08):
+    """
+    计算逐帧扩展的 y 轴范围：第 k 帧包含第 0..k 帧的所有数值。
+    这样前期小振幅不会被后期大振幅压扁，同时后续数据也不会被裁掉。
+    """
+    run_lo = np.minimum.accumulate(np.asarray(frame_lo, dtype=float))
+    run_hi = np.maximum.accumulate(np.asarray(frame_hi, dtype=float))
+    span = run_hi - run_lo
+    span = np.where(span == 0.0, np.maximum(np.abs(run_hi), 1.0), span)
+    return run_lo - pad * span, run_hi + pad * span
+
+
+def _stable_end_from_xi(eta_path: Path, x_ref: np.ndarray) -> float | None:
+    """
+    若 eta 同目录存在 xi.txt，则返回其有限数据段的结束时刻；
+    读不到、x 轴不一致或没有有效行时返回 None（xi 仅用于确定稳定区间，不绘图）。
+    """
+    xi_path = eta_path.with_name("xi.txt")
+    if not xi_path.exists():
+        return None
+    try:
+        if xi_path.resolve() == eta_path.resolve():
+            return None
+    except OSError:
+        pass
+    try:
+        x_xi, t_xi, _ = load_wide_table(xi_path)
+    except (OSError, ValueError) as exc:
+        warnings.warn(f"{xi_path}: 读取失败，不用于稳定区间判断（{exc}）")
+        return None
+    if x_xi.shape != x_ref.shape or not np.allclose(x_xi, x_ref):
+        warnings.warn(f"{xi_path}: x 轴与 {eta_path} 不一致，已忽略")
+        return None
+    return float(t_xi[-1])
+
 
 def build_spectrum_animation(
     eta_path: Path,
@@ -92,15 +224,33 @@ def build_spectrum_animation(
     kmax: float | None = None,
     log_scale: bool = False,
     which: str = "abs",          # "abs" | "real" | "imag"
+    t_limit: float | None = None,
 ):
     """
     绘制 η 的傅里叶系数 |η̂(k,t)|（或实部/虚部）随时间的演化。
     横轴：角波数 k (rad/m)，只画 k >= 0 的一半。
     """
     x, t, eta = load_wide_table(eta_path)
+
+    # 与表面动画共用稳定时间上限；单独运行谱动画时用同目录 xi.txt 约束。
+    t_end = float(t[-1])
+    if t_limit is not None:
+        t_end = min(t_end, float(t_limit))
+    else:
+        xi_end = _stable_end_from_xi(eta_path, x)
+        if xi_end is not None:
+            t_end = min(t_end, xi_end)
+    keep = t <= t_end + 1e-12 * max(1.0, abs(t_end))
+    if not np.all(keep):
+        t = t[keep]
+        eta = eta[keep]
+    if t.size == 0:
+        raise ValueError("[spectrum] 没有可用的稳定时间步")
+
     nt = len(t)
     N = x.size
     print(f"[spectrum] 读取完成：{nt} 个时间步, {N} 个空间点")
+    print(f"[spectrum] 稳定时间范围：t ∈ [{t[0]:.6f}, {t[-1]:.6f}]")
 
     k_axis, eta_hat = eta_hat_kt(x, eta)
 
@@ -134,23 +284,35 @@ def build_spectrum_animation(
     d_win = data[:, mask]
     if log_scale:
         # log 轴要求正值；加一个小 floor 避免 log(0)
-        floor = max(d_win[d_win > 0].min() * 1e-3, 1e-300) if np.any(d_win > 0) else 1e-300
-        d_win_plot = np.maximum(d_win, floor)
-        y_lo, y_hi = d_win_plot.min() * 0.5, d_win_plot.max() * 2.0
+        positive = d_win[d_win > 0]
+        floor = max(float(positive.min()) * 1e-3, 1e-300) if positive.size else 1e-300
+        d_plot = np.maximum(d_win, floor)
+        frame_lo = d_plot.min(axis=1)
+        frame_hi = d_plot.max(axis=1)
+        run_lo = np.minimum.accumulate(frame_lo)
+        run_hi = np.maximum.accumulate(frame_hi)
+        y_lo_arr = run_lo * 0.5
+        y_hi_arr = run_hi * 2.0
     else:
-        y_lo, y_hi = padded_range(float(d_win.min()), float(d_win.max()))
+        frame_lo = d_win.min(axis=1)
+        frame_hi = d_win.max(axis=1)
         if which != "abs":
             # 实部/虚部有正负，保证 0 在范围内
-            y_lo = min(y_lo, 0.0)
-            y_hi = max(y_hi, 0.0)
+            frame_lo = np.minimum(frame_lo, 0.0)
+            frame_hi = np.maximum(frame_hi, 0.0)
+        y_lo_arr, y_hi_arr = expanding_y_limits(frame_lo, frame_hi)
+
+    print(f"[spectrum] y 轴逐帧扩展：初始 "
+          f"[{y_lo_arr[0]:.3e}, {y_hi_arr[0]:.3e}]"
+          f" -> 最终 [{y_lo_arr[-1]:.3e}, {y_hi_arr[-1]:.3e}]")
 
     fig, ax = plt.subplots(figsize=(10.5, 5.8), dpi=dpi)
     (line,) = ax.plot([], [], lw=1.6, color="#1f77b4")
 
     ax.set_xlim(k_lo, k_hi)
-    ax.set_ylim(y_lo, y_hi)
     if log_scale:
         ax.set_yscale("log")
+    ax.set_ylim(y_lo_arr[0], y_hi_arr[0])
     ax.set_xlabel("k  (rad/m)")
     ax.set_ylabel(ylabel)
     ax.grid(True, ls=":", lw=0.6, alpha=0.6)
@@ -166,6 +328,7 @@ def build_spectrum_animation(
 
     def update(i: int):
         line.set_data(k_pos, data[i])
+        ax.set_ylim(y_lo_arr[i], y_hi_arr[i])
         ax.set_title(f"Fourier spectrum of η   t = {t[i]:.4f}   ({i+1}/{nt})")
         return (line,)
 
@@ -200,41 +363,83 @@ def build_animation(
     evi_path: Path | None = None,
     xmin: float | None = None,
     xmax: float | None = None,
+    ymin: float | None = None,
+    ymax: float | None = None,
 ):
     # ---- 读 eta / beta ----
     x, t, eta = load_wide_table(eta_path)
     x_b, t_b, beta = load_wide_table(beta_path)
 
-    if eta.shape != beta.shape:
-        raise ValueError(
-            f"eta.txt 与 beta.txt 形状不一致：{eta.shape} vs {beta.shape}"
+    if x.shape != x_b.shape or not np.allclose(x, x_b):
+        raise ValueError("eta.txt 与 beta.txt 的 x 轴不一致")
+
+    nt = min(len(t), len(t_b))
+    if len(t) != len(t_b):
+        warnings.warn(
+            f"eta 与 beta 的有效时间步数不同（{len(t)} vs {len(t_b)}），"
+            f"将取共同稳定区间的前 {nt} 个时间步"
         )
+    if nt == 0:
+        raise ValueError("eta 与 beta 没有共同的有效时间步")
+    t = t[:nt]
+    eta = eta[:nt]
+    t_b = t_b[:nt]
+    beta = beta[:nt]
     if not np.allclose(t, t_b):
         raise ValueError("eta.txt 与 beta.txt 时间列不一致")
 
-    nt = len(t)
-    print(f"读取完成：{nt} 个时间步, {len(x)} 个空间点")
-    print(f"  t ∈ [{t[0]:.6f}, {t[-1]:.6f}]")
+    # 若同目录存在 xi.txt，也用它的有限数据段约束稳定时间范围。
+    t_cap = float(t[-1])
+    xi_end = _stable_end_from_xi(eta_path, x)
+    if xi_end is not None:
+        if xi_end < t_cap - 1e-12 * max(1.0, abs(t_cap)):
+            warnings.warn(
+                f"xi.txt 的最后有效时刻为 t={xi_end:.6g}，"
+                f"动画将截断到该时刻"
+            )
+        t_cap = min(t_cap, xi_end)
 
     # ---- 读 EVI（可选）----
     E_total = None
     Ek = Ep = I_mom = V_mom = None
+    t_lim = t_cap
+    t_evi = None
     if evi_path is not None:
         t_evi, Ek, Ep, I_mom, V_mom = load_EVI(evi_path)
-
-        if len(t_evi) != len(t):
+        if t_evi[-1] < t_lim - 1e-12 * max(1.0, abs(t_lim)):
             warnings.warn(
-                f"EVI.txt 行数({len(t_evi)}) 与 eta.txt 行数({len(t)}) 不一致，"
+                f"EVI.txt 的最后有效时刻为 t={t_evi[-1]:.6g}，"
+                f"动画将截断到该时刻"
+            )
+        t_lim = min(t_lim, float(t_evi[-1]))
+
+    keep = t <= t_lim + 1e-12 * max(1.0, abs(t_lim))
+    if not np.all(keep):
+        t = t[keep]
+        eta = eta[keep]
+        beta = beta[keep]
+    if t.size == 0:
+        raise ValueError("eta/beta/EVI/xi 没有共同的有效时间区间")
+
+    if t_evi is not None:
+        if (len(t_evi) != len(t)
+                or not np.allclose(t_evi, t, rtol=0, atol=1e-12)):
+            warnings.warn(
+                f"EVI.txt 行数({len(t_evi)})或时间列与 eta.txt 不一致，"
                 "将按时间线性插值到 eta 的时间轴"
             )
             Ek    = np.interp(t, t_evi, Ek)
             Ep    = np.interp(t, t_evi, Ep)
             I_mom = np.interp(t, t_evi, I_mom)
             V_mom = np.interp(t, t_evi, V_mom)
-        elif not np.allclose(t, t_evi, rtol=0, atol=1e-12):
-            warnings.warn("EVI.txt 时间列与 eta.txt 时间列存在浮点差异")
 
         E_total = Ek + Ep
+
+    nt = len(t)
+    print(f"读取完成：{nt} 个时间步, {len(x)} 个空间点")
+    print(f"  稳定时间范围：t ∈ [{t[0]:.6f}, {t[-1]:.6f}]")
+
+    if E_total is not None:
         print(f"  已读 EVI.txt："
               f"Ek ∈ [{Ek.min():.6e}, {Ek.max():.6e}], "
               f"Ep ∈ [{Ep.min():.6e}, {Ep.max():.6e}], "
@@ -265,11 +470,33 @@ def build_animation(
           f"beta_scale = {beta_scale:.6g}")
     print(f"    β_display 范围 = [{beta_disp.min():.6e}, {beta_disp.max():.6e}]")
 
-    # ---- 统一的 Y 轴范围 ----
-    y_lo, y_hi = padded_range(
-        float(min(eta_disp.min(), beta_disp.min())),
-        float(max(eta_disp.max(), beta_disp.max())),
-    )
+    # ---- x 显示窗口 ----
+    x_lo = x.min() if xmin is None else xmin
+    x_hi = x.max() if xmax is None else xmax
+    if x_lo >= x_hi:
+        raise ValueError(f"x 轴范围非法：xmin={x_lo}, xmax={x_hi}")
+    x_sel = (x >= x_lo) & (x <= x_hi)
+    if not np.any(x_sel):
+        raise ValueError("x 轴窗口内没有数据点")
+
+    # ---- Y 轴范围：默认随帧逐步扩展，或使用 --ymin/--ymax 固定 ----
+    if (ymin is None) != (ymax is None):
+        raise ValueError("ymin 和 ymax 需要同时指定或同时省略")
+    if ymin is not None:
+        if ymin >= ymax:
+            raise ValueError(f"y 轴范围非法：ymin={ymin}, ymax={ymax}")
+        y_lo_arr = np.full(nt, float(ymin))
+        y_hi_arr = np.full(nt, float(ymax))
+        y_axis_note = f"固定 [{ymin:.6e}, {ymax:.6e}]"
+    else:
+        eta_win = eta_disp[:, x_sel]
+        beta_win = beta_disp[:, x_sel]
+        frame_lo = np.minimum(eta_win.min(axis=1), beta_win.min(axis=1))
+        frame_hi = np.maximum(eta_win.max(axis=1), beta_win.max(axis=1))
+        y_lo_arr, y_hi_arr = expanding_y_limits(frame_lo, frame_hi)
+        y_axis_note = (f"逐帧扩展 [{y_lo_arr[0]:.6e}, {y_hi_arr[0]:.6e}]"
+                       f" -> [{y_lo_arr[-1]:.6e}, {y_hi_arr[-1]:.6e}]")
+    print(f"  y 轴：{y_axis_note}")
 
     # ---- 画布与单 Y 轴 ----
     fig, ax = plt.subplots(figsize=(10.5, 5.8), dpi=dpi)
@@ -280,13 +507,8 @@ def build_animation(
     (line_eta,)  = ax.plot([], [], color=c_eta,  lw=2.3, label=eta_label)
     (line_beta,) = ax.plot([], [], color=c_beta, lw=2.3, label=beta_label)
 
-    x_lo = x.min() if xmin is None else xmin
-    x_hi = x.max() if xmax is None else xmax
-    if x_lo >= x_hi:
-        raise ValueError(f"x 轴范围非法：xmin={x_lo}, xmax={x_hi}")
     ax.set_xlim(x_lo, x_hi)
-
-    ax.set_ylim(y_lo, y_hi)
+    ax.set_ylim(y_lo_arr[0], y_hi_arr[0])
 
     ax.set_xlabel("x")
     if eta_scale != 1.0:
@@ -331,6 +553,7 @@ def build_animation(
     def update(k: int):
         line_eta.set_data(x, eta_disp[k])
         line_beta.set_data(x, beta_disp[k])
+        ax.set_ylim(y_lo_arr[k], y_hi_arr[k])
         
         # 1. EVI 信息留给图例
         legend.set_title(format_legend_info(k))
@@ -359,6 +582,7 @@ def build_animation(
 
     plt.close(fig)
     print(f"[OK] 已生成：{out_path}")
+    return float(t[-1])
 
 
 # ---------------------------------------------------------------------
@@ -367,7 +591,10 @@ def build_animation(
 def main():
     ap = argparse.ArgumentParser(
         description="根据 DNO 输出文件生成 η–x 与 β–x 的演化动画（单 Y 轴，"
-                    "可选叠加 EVI 能量/动量/体积显示）"
+                    "可选叠加 EVI 能量/动量/体积显示）",
+        epilog="稳定区间：逐行读取，遇到 NaN/Inf 或格式异常即停止；"
+               "eta/beta/EVI 取共同稳定区间。若 eta 同目录存在 xi.txt，"
+               "也会用其有限数据段约束动画范围（xi 不绘图）。"
     )
     ap.add_argument("--eta",  default="results/eta.txt",
                     help="η 数据文件（默认 results/eta.txt）")
@@ -391,6 +618,10 @@ def main():
                     help="x 轴显示下限（默认取数据最小值）")
     ap.add_argument("--xmax", type=float, default=None,
                     help="x 轴显示上限（默认取数据最大值）")
+    ap.add_argument("--ymin", type=float, default=None,
+                    help="表面动画 y 轴下限；需与 --ymax 同时指定，默认逐帧自动扩展")
+    ap.add_argument("--ymax", type=float, default=None,
+                    help="表面动画 y 轴上限；需与 --ymin 同时指定，默认逐帧自动扩展")
     ap.add_argument("--mode", choices=["surface", "spectrum", "both"],
                     default="surface",
                     help="画什么：surface=η–x 动画；spectrum=η̂(k) 动画；both=两者都画")
@@ -406,6 +637,11 @@ def main():
                     help="谱动画纵轴用对数刻度")
     args = ap.parse_args()
 
+    if (args.ymin is None) != (args.ymax is None):
+        ap.error("--ymin 和 --ymax 需要同时指定或同时省略")
+    if args.ymin is not None and args.ymin >= args.ymax:
+        ap.error("--ymin 必须小于 --ymax")
+
     # 解析 EVI 文件（可选）
     evi: Path | None = None
     if args.evi:                      # 空字符串 → 禁用
@@ -416,8 +652,9 @@ def main():
             print(f"[warn] 未找到 {p}，将不显示能量信息")
             evi = None
 
+    stable_end = None
     if args.mode in ("surface", "both"):
-        build_animation(
+        stable_end = build_animation(
             Path(args.eta), Path(args.beta), Path(args.out),
             fps=args.fps, dpi=args.dpi,
             eta_scale=args.eta_scale,
@@ -425,6 +662,7 @@ def main():
             beta_scale=args.beta_scale,
             evi_path=evi,
             xmin=args.xmin, xmax=args.xmax,
+            ymin=args.ymin, ymax=args.ymax,
         )
     if args.mode in ("spectrum", "both"):
         build_spectrum_animation(
@@ -433,6 +671,7 @@ def main():
             kmin=args.kmin, kmax=args.kmax,
             log_scale=args.log_scale,
             which=args.which,
+            t_limit=stable_end,
         )
 
 

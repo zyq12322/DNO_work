@@ -148,7 +148,7 @@ do_animate() {
         --eta-scale 50 \
         --beta-offset 10 \
         --xmin 0 \
-        --xmax 6.2831853 \
+        --xmax 201.06192 \
         --mode both \
         --out "$out_surface" \
         --spectrum-out "$out_spec" \

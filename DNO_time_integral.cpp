@@ -258,7 +258,6 @@ size_t integrate_rk4(DNOState& state, const std::vector<double>& H_lp)
         // Fixed nominal step, shortened at the next filter time or at t_end.
         double dt = g_cfg.dt_init;
         if (t + dt > g_cfg.t_end) dt = g_cfg.t_end - t;
-        if (use_filter && t + dt > t_filt) dt = t_filt - t;
         if (dt <= 0.0) {
             throw std::runtime_error(
                 "dno_time_integrate: non-positive RK4 step");
@@ -304,7 +303,6 @@ size_t integrate_rk45(DNOState& state, const std::vector<double>& H_lp)
 
     while (t < g_cfg.t_end) {
         if (t + dt > g_cfg.t_end) dt = g_cfg.t_end - t;
-        if (use_filter && t + dt > t_filt) dt = t_filt - t;
 
         const RK45AttemptResult res =
             rk45_step(t, dt, state, g_cfg.rtol, g_cfg.atol, 0.85);

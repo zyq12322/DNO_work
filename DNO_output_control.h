@@ -28,6 +28,9 @@ public:
         return g_cfg.out_on && t >= next_t - 1e-14;
     }
 
+    // Time of the next scheduled output record.
+    double next_time() const noexcept { return next_t; }
+
     // Write one output row at time t. eta_hat/xi_hat are Fourier coefficients;
     // beta and gamma are obtained from g_cfg.bc_func(t).
     void record(double t,
