@@ -42,6 +42,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
+from matplotlib.lines import Line2D
 
 def eta_hat_kt(x: np.ndarray, eta: np.ndarray):
     """
@@ -259,6 +260,11 @@ def build_spectrum_animation(
     k_pos = k_axis[pos_mask]
     hat_pos = eta_hat[:, pos_mask]
 
+    dx = x[1] - x[0]
+    ep_series = 0.5 * 9.81 * dx * np.sum(np.abs(eta_hat)**2, axis=1) / N
+    ep_check = 0.5 * 9.81 * dx * np.sum(eta**2, axis=1)
+    print("Parseval 校验 max|ΔEp| =", np.max(np.abs(ep_series - ep_check)))
+
     if which == "abs":
         data = np.abs(hat_pos)
         ylabel = r"$|\hat{\eta}(k,t)|$"
@@ -307,7 +313,7 @@ def build_spectrum_animation(
           f" -> 最终 [{y_lo_arr[-1]:.3e}, {y_hi_arr[-1]:.3e}]")
 
     fig, ax = plt.subplots(figsize=(10.5, 5.8), dpi=dpi)
-    (line,) = ax.plot([], [], lw=1.6, color="#1f77b4")
+    (line,) = ax.plot([], [], lw=1.6, color="#1f77b4", label = ylabel)
 
     ax.set_xlim(k_lo, k_hi)
     if log_scale:
@@ -321,16 +327,32 @@ def build_spectrum_animation(
     # 统一留白布局，避免标题被挡
     fig.subplots_adjust(top=0.88, bottom=0.10, left=0.08, right=0.97)
 
+    def format_info(i:int)-> str:
+        if ep_series is None:
+            return "$E_p$ = N/A"
+        return f"$E_p$ = {ep_series[i]:.6e}"
+    
+    dummy = Line2D([], [], linestyle="none", marker="", color="none")
+    legend = ax.legend(
+        [dummy], [format_info(0)],
+        loc="upper right",
+        framealpha=0.9,
+        handlelength=0.0,   # 去掉左侧手柄占位，文字更紧凑
+        handletextpad=0.0,
+    )
+
     def init():
         line.set_data([], [])
+        legend.get_texts()[0].set_text(format_info(0))
         ax.set_title("Fourier spectrum of η")
-        return (line,)
+        return (line,legend)
 
     def update(i: int):
         line.set_data(k_pos, data[i])
         ax.set_ylim(y_lo_arr[i], y_hi_arr[i])
+        legend.get_texts()[0].set_text(format_info(i))
         ax.set_title(f"Fourier spectrum of η   t = {t[i]:.4f}   ({i+1}/{nt})")
-        return (line,)
+        return (line, legend)
 
     ani = animation.FuncAnimation(
         fig, update, frames=nt, init_func=init,
@@ -347,6 +369,80 @@ def build_spectrum_animation(
 
     plt.close(fig)
     print(f"[OK] 已生成谱动画：{out_path}")
+
+def build_evi_plot(
+    evi_path: Path,
+    out_path: Path,
+    t_limit: float | None = None,
+    dpi: int = 150,
+):
+    """
+    读取 EVI.txt，绘制 E_total/Ek/Ep、I、V 随时间演化的三子图 PNG。
+    t_limit 用于与其它动画共享稳定时间截断；None 时用 EVI 自己的最后时刻。
+    """
+    t, Ek, Ep, I_mom, V_mom = load_EVI(evi_path)
+
+    t_end = float(t[-1])
+    if t_limit is not None:
+        t_end = min(t_end, float(t_limit))
+    keep = t <= t_end + 1e-12 * max(1.0, abs(t_end))
+    if not np.all(keep):
+        t = t[keep]
+        Ek = Ek[keep]
+        Ep = Ep[keep]
+        I_mom = I_mom[keep]
+        V_mom = V_mom[keep]
+    if t.size == 0:
+        raise ValueError("[EVI] 没有可用的稳定时间步")
+
+    E_total = Ek + Ep
+
+    fig, axes = plt.subplots(3, 1, figsize=(10.5, 8.0),
+                             dpi=dpi, sharex=True)
+
+    # --- 能量 ---
+        # --- 能量：左轴 E_total，右轴 Ek/Ep ---
+    ax0 = axes[0]
+    ax0_r = ax0.twinx()
+
+    l_total, = ax0.plot(t, E_total, color="#1f77b4", lw=2.0, label="E_total")
+    l_ek,    = ax0_r.plot(t, Ek, color="#2ca02c", lw=1.2, ls="--", label="Ek")
+    l_ep,    = ax0_r.plot(t, Ep, color="#ff7f0e", lw=1.2, ls="--", label="Ep")
+
+    ax0.set_ylabel("E_total", color="#1f77b4")
+    ax0_r.set_ylabel("Ek, Ep", color="#2ca02c")
+    ax0.tick_params(axis="y", colors="#1f77b4")
+    ax0_r.tick_params(axis="y", colors="#2ca02c")
+
+    # 合并左右轴图例
+    handles = [l_total, l_ek, l_ep]
+    labels = [h.get_label() for h in handles]
+    ax0.legend(handles, labels, loc="best", fontsize=9,
+               framealpha=0.9, ncol=3)
+
+    ax0.grid(True, ls=":", lw=0.6, alpha=0.6)
+    ax0.set_axisbelow(True)
+
+    # --- 动量 ---
+    ax1 = axes[1]
+    ax1.plot(t, I_mom, color="#d62728", lw=2.0)
+    ax1.set_ylabel("I (momentum)")
+    ax1.grid(True, ls=":", lw=0.6, alpha=0.6)
+    ax1.set_axisbelow(True)
+
+    # --- 体积 ---
+    ax2 = axes[2]
+    ax2.plot(t, V_mom, color="#9467bd", lw=2.0)
+    ax2.set_ylabel("V (volume)")
+    ax2.set_xlabel("t")
+    ax2.grid(True, ls=":", lw=0.6, alpha=0.6)
+    ax2.set_axisbelow(True)
+
+    fig.suptitle("EVI time evolution")
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
+    fig.savefig(out_path, dpi=dpi)
+    plt.close(fig)
+    print(f"[OK] 已生成 EVI 演化图：{out_path}")
 
 # ---------------------------------------------------------------------
 # 动画主函数
@@ -635,6 +731,8 @@ def main():
                     help="谱动画 k 轴上限 (rad/m)，默认 k 的最大值")
     ap.add_argument("--log-scale", action="store_true",
                     help="谱动画纵轴用对数刻度")
+    ap.add_argument("--evi-png", default="results/EVI_evolution.png",
+                    help="EVI 物理量随时间演化的 PNG；传 '' 禁用")
     args = ap.parse_args()
 
     if (args.ymin is None) != (args.ymax is None):
@@ -672,6 +770,13 @@ def main():
             log_scale=args.log_scale,
             which=args.which,
             t_limit=stable_end,
+        )
+    # 独立的 EVI 演化 PNG（与 --mode 无关，只要 EVI 文件可用就生成）
+    if args.evi_png and evi is not None:
+        build_evi_plot(
+            evi, Path(args.evi_png),
+            t_limit=stable_end,
+            dpi=args.dpi,
         )
 
 

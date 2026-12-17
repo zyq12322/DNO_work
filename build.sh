@@ -145,10 +145,10 @@ do_animate() {
         --eta  "$eta" \
         --beta "$beta" \
         "${evi_arg[@]}" \
-        --eta-scale 50 \
+        --eta-scale 100 \
         --beta-offset 10 \
         --xmin 0 \
-        --xmax 201.06192 \
+        --xmax 402 \
         --mode both \
         --out "$out_surface" \
         --spectrum-out "$out_spec" \

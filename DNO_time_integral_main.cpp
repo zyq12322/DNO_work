@@ -11,8 +11,8 @@
 
 int main() {
     // 1. 基本参数
-    const size_t N = 2048;                 // 空间网格点数
-    const double L = 64.0 * M_PI;          // 计算域长度
+    const size_t N = 8192;                 // 空间网格点数
+    const double L = 256.0 * M_PI;          // 计算域长度
     const double dx = L / N;               // 网格间距
     const double a = 0.05;                  // 一阶波幅
     const double g = 9.81;                 // 重力加速度
@@ -44,20 +44,20 @@ int main() {
 
     // eta/xi Airy wave
     for (size_t i = 0; i < N; ++i) {
-        const double theta = k * x_grid[i];      // t = 0 时 θ = kx
+        const double theta = k * (x_grid[i] - L/2.0);      // t = 0 时 θ = kx
 
         eta_phy[i] = a * std::cos(theta);
 
         xi_phy[i] = a * g / omega * std::sin(theta);
 
         // 加高斯窗
-        eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/60.0, 6.0) );
-        xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/60.0, 6.0) );
+        eta_phy[i] = eta_phy[i] * std::exp(- std::pow(theta/60.0, 6.0) );
+        xi_phy[i] = xi_phy[i] * std::exp(- std::pow(theta/60.0, 6.0) );
     }
-    // // 循环前移保证周期性
-    // const size_t shift = 704;
-    // std::rotate(eta_phy.begin(), eta_phy.begin() + shift, eta_phy.end());
-    // std::rotate(xi_phy.begin(),  xi_phy.begin()  + shift, xi_phy.end());
+    // 循环前移保证周期性
+    size_t shift_N = 3200;
+    std::rotate(eta_phy.begin(), eta_phy.begin() + shift_N, eta_phy.end());
+    std::rotate(xi_phy.begin(),  xi_phy.begin()  + shift_N, xi_phy.end());
 
     // 将初始条件转换为 Fourier 系数
     DNOState state;
@@ -65,14 +65,17 @@ int main() {
     state.xi_hat  = fft_obj->fft(double_to_complex_real(xi_phy));
 
     // 5. 底部数据（平坦底部）
-    // 平均水深 h0 = mean_depth = 10，实际水深 h = 11；
+    // 平均水深 h0 = mean_depth ，实际水深 h ；
     // 平坦底部的底部位移 beta = h0 - h = -1，gamma = d beta/dt = 0。
     // beta0 只做一次 FFT，回调只复制它并将 gamma 清零。
     std::vector<double> beta0_phy(N);
-    // for (size_t i = 0; i < N; ++i) {
-    //     const double theta = k / 2.0 * x_grid[i];
-    //     beta0_phy[i] = std::sin(theta) * std::exp(- std::pow((theta-L/4.0)/12.0, 36.0) );
-    // }
+    for (size_t i = 0; i < N; ++i) {
+        const double theta = 2.0 * k * (x_grid[i] - L /2.0);
+        beta0_phy[i] = std::sin(theta) * std::exp(- std::pow(theta/120.0, 6.0) );
+    }
+    // 循环前移保证周期性
+    shift_N = 1280;
+    std::rotate(beta0_phy.begin(), beta0_phy.begin() + shift_N, beta0_phy.end());
     const DNOVec beta0 = fft_obj->fft(
         double_to_complex_real(beta0_phy));
     
@@ -85,7 +88,7 @@ int main() {
     g_cfg.Mb        = 5;
     g_cfg.dealias   = true;
     g_cfg.t0        = 0.0;
-    g_cfg.t_end     = 1.0;
+    g_cfg.t_end     = 0.5;
     g_cfg.Ta        = 4.0 * period;
     g_cfg.adj_order = 2.0;
     g_cfg.x_axis    = x_grid;
