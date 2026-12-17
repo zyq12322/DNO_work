@@ -50,9 +50,9 @@ int main() {
 
         xi_phy[i] = a * g / omega * std::sin(theta);
 
-        // // 加高斯窗
-        // eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/25.0, 36.0) );
-        // xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/25.0, 36.0) );
+        // 加高斯窗
+        eta_phy[i] = eta_phy[i] * std::exp(- std::pow((theta-L/2.0)/60.0, 6.0) );
+        xi_phy[i] = xi_phy[i] * std::exp(- std::pow((theta-L/2.0)/60.0, 6.0) );
     }
     // // 循环前移保证周期性
     // const size_t shift = 704;
@@ -85,7 +85,7 @@ int main() {
     g_cfg.Mb        = 5;
     g_cfg.dealias   = true;
     g_cfg.t0        = 0.0;
-    g_cfg.t_end     = 10.0;
+    g_cfg.t_end     = 1.0;
     g_cfg.Ta        = 4.0 * period;
     g_cfg.adj_order = 2.0;
     g_cfg.x_axis    = x_grid;
@@ -126,6 +126,7 @@ int main() {
 
     std::cout << "\n===== 全局配置 =====\n";
     std::cout << std::scientific << std::setprecision(6);
+    std::cout << "a = " << a << " m\n";
     std::cout << "period = " << period << " s\n";
     std::cout << "omega = " << omega << " s^-1\n";
     std::cout << "wave_number = " << k << " m^-1\n";
